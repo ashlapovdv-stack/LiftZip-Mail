@@ -847,7 +847,7 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
     Column(frame.fillMaxWidth().background(background).testTag("mail-row:${m.id}")
         .combinedClickable(onClick=onOpen,onLongClick=onSelect,onLongClickLabel="Выделить письмо")
         .semantics{stateDescription=if(m.unread)"Не прочитано" else "Прочитано";selected=checked}) {
-        Row(Modifier.fillMaxWidth().padding(start=10.dp,end=10.dp,top=8.dp,bottom=8.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=13.dp),
             verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.width(64.dp),horizontalAlignment=Alignment.CenterHorizontally,
                 verticalArrangement=Arrangement.spacedBy(4.dp)) {
