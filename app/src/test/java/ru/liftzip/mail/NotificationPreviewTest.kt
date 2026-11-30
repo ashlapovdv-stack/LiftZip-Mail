@@ -53,6 +53,18 @@ class NotificationPreviewTest {
         }
         assertEquals("Заказ готов",NotificationPreview.read(mime))
     }
+    @Test fun theFirstPlainExcerptIsReadableBeforeFullContentArrives() {
+        val text="*____________________________*\n*Деталь готова*\n*www.example.com ( https://example.com/ )*"
+        val mime=MimeMessage(session).apply{setText(text,"UTF-8");saveChanges()}
+        assertEquals("Деталь готова\nwww.example.com",NotificationPreview.read(mime))
+    }
+    @Test fun anHtmlOnlyExcerptShowsTheLinkLabelOnce() {
+        val mime=MimeMessage(session).apply{
+            setContent("<p>Деталь готова</p><p><a href='https://example.com/products'>Каталог</a></p>","text/html; charset=UTF-8")
+            saveChanges()
+        }
+        assertEquals("Деталь готова\nКаталог",NotificationPreview.read(mime))
+    }
 
     @Test fun aLargeMimePartReadsOnlyTheBoundedPrefix() {
         val data=object: ByteArrayInputStream(ByteArray(20_000){'x'.code.toByte()}) {

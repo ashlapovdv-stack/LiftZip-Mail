@@ -114,6 +114,19 @@ class NotificationRulesTest {
         val message=mail(1).copy(body="New answer\n\n> old answer\n> more old text")
         assertEquals("New answer",NotificationRules.body(message))
     }
+    @Test fun plainNotificationRemovesPresentationMarkupWithoutDiscardingRealText() {
+        val source="*____________________________*\n*Деталь готова\nк отправке*\n*www.example.com ( https://example.com/ )*\n570*13.2=7600\n* пункт\nwww.example.com (https://example.com/other)"
+        val expected="Деталь готова\nк отправке\nwww.example.com\n570*13.2=7600\n* пункт\nwww.example.com (https://example.com/other)"
+        assertEquals(expected,NotificationRules.body(mail(1).copy(body=source)))
+        assertEquals(expected,NotificationRules.body(mail(1).copy(contentCached=false,notificationPreview=source)))
+    }
+    @Test fun cachedHtmlUsesTheVisibleTextInsteadOfPlainAlternativeLinkAnnotations() {
+        val message=mail(1).copy(body="*Деталь готова*\nКаталог (https://example.com/products)\n570*13.2=7600",
+            htmlBody="<p><strong>Деталь готова</strong></p><p><a href='https://example.com/products'>Каталог</a></p><p>570*13.2=7600</p>")
+        assertEquals("Деталь готова\nКаталог\n570*13.2=7600",NotificationRules.body(message))
+        val reply=message.copy(body="Новый ответ\n\n> Старое письмо",htmlBody="<p>Новый ответ</p><blockquote><p>Старое письмо</p></blockquote>")
+        assertEquals("Новый ответ",NotificationRules.body(reply))
+    }
     @Test fun expandedTextIsLongerThanTheShortPreviewButStillBounded() {
         val message=mail(1).copy(body="x".repeat(5000))
         assertEquals(3000,NotificationRules.body(message).length)
