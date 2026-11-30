@@ -138,7 +138,7 @@ class MailRepository(private val context: Context) {
         val accounts=db.accounts()
         val actions=db.actions()
         state.value=buildSnapshot(accounts,actions,ActionRules.overlay(messages?:db.messages(),actions))
-        notifications.reconcile(SyncRules.activeMessages(state.value.messages,accounts,null),arrived,accounts){id->db.message(id)?.body?.take(3000)}
+        notifications.reconcile(SyncRules.activeMessages(state.value.messages,accounts,null),arrived,accounts){id->db.message(id)?.let(NotificationRules::body)}
         notifications.history(state.value)
     }
     suspend fun load(): Unit=withContext(Dispatchers.IO){

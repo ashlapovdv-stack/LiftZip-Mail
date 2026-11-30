@@ -6,7 +6,8 @@ object MailContent {
     private val imageLabels=Regex("""(?i)\[(?:image|изображение)\s*:\s*[^\]\r\n]{0,240}]""")
     private val whitespace=Regex("\\s+")
     /** Some senders put image alt markers in their text/plain alternative. Keep the source intact. */
-    fun snippet(body: String)=imageLabels.replace(body,"").replace("\uFFFC","").replace(whitespace," ").trim()
+    internal fun withoutImageLabels(body: String)=imageLabels.replace(body,"").replace("\uFFFC","")
+    fun snippet(body: String)=withoutImageLabels(body).replace(whitespace," ").trim()
     fun bytes(message: MailItem)=message.body.toByteArray(Charsets.UTF_8).size.toLong()+message.htmlBody.toByteArray(Charsets.UTF_8).size
     fun needsRenderUpdate(message: MailItem)=message.contentCached && FolderRules.remote(message) && message.contentVersion<FORMAT_VERSION
     /** Completeness controls reading; an older format can still refresh in the background. */

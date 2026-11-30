@@ -64,14 +64,14 @@ class MailNotifications(private val context: Context) {
         prefs.edit().putStringSet("dismissed",dismissed).apply()
         ids.forEach{manager.cancel("mail:$it",100)}
     }
-    fun reconcile(messages: List<MailItem>,arrived: Set<String> = emptySet(),accounts: List<MailAccount> = emptyList(),body: (String)->String?={null})=synchronized(lock) {
+    fun reconcile(messages: List<MailItem>,arrived: Set<String> = emptySet(),accounts: List<MailAccount> = emptyList(),preparedBody: (String)->String?={null})=synchronized(lock) {
         val previous=prefs.getStringSet("unread",emptySet()).orEmpty().toSet()
         val plan=NotificationRules.plan(previous,arrived,messages,prefs.getStringSet("dismissed",emptySet()).orEmpty())
         val posted=prefs.getStringSet("posted",emptySet()).orEmpty().intersect(plan.pending)
         val displayed=prefs.getStringSet("displayed",emptySet()).orEmpty().toSet()
         prefs.edit().putStringSet("unread",plan.pending).putStringSet("dismissed",plan.dismissed).putStringSet("posted",posted).apply()
         details.keys.retainAll(plan.pending)
-        val children=plan.messages.take(NotificationRules.MAX_CHILDREN).map{m->if(m.contentCached)m.copy(body=details.getOrPut(m.id){body(m.id)?.take(3000)?:m.body})else m}
+        val children=plan.messages.take(NotificationRules.MAX_CHILDREN)
         val ids=children.map{it.id}.toSet()
         (displayed-ids).forEach{manager.cancel("mail:$it",100)}
         manager.cancel(100) // Replace the aggregate notification used by versions <= 0.3.2.
@@ -85,9 +85,11 @@ class MailNotifications(private val context: Context) {
         for(m in children) {
             val account=names[m.accountId].orEmpty()
             val sender=m.sender.ifBlank{m.senderEmail}.ifBlank{"Без отправителя"}
+            val subject=NotificationRules.subject(m)
+            val text=if(m.contentCached)details.getOrPut(m.id){preparedBody(m.id)?:NotificationRules.body(m)}else NotificationRules.body(m)
             val builder=NotificationCompat.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(sender).setContentText(m.subject+" — "+NotificationRules.shortBody(m))
-                .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(sender).bigText(m.subject+"\n\n"+NotificationRules.body(m)).setSummaryText(account))
+                .setContentTitle(sender).setContentText(subject)
+                .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(sender).bigText(subject+"\n\n"+text).setSummaryText(account))
                 .setSubText(account).setWhen(m.date).setShowWhen(true).setContentIntent(openApp(m.id)).setDeleteIntent(dismissIntent(listOf(m.id)))
                 .setAutoCancel(true).setOnlyAlertOnce(m.id in posted).setSilent(m.id!=audible)
                 .setCategory(NotificationCompat.CATEGORY_EMAIL).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(public)
@@ -96,7 +98,7 @@ class MailNotifications(private val context: Context) {
         }
         if(group) {
             val style=NotificationCompat.InboxStyle().setBigContentTitle("Новых писем: ${plan.messages.size}").setSummaryText("Непрочитанная почта")
-            children.take(6).forEach{style.addLine(it.sender+" — "+it.subject)}
+            children.take(6).forEach{style.addLine(it.sender+" — "+NotificationRules.subject(it))}
             if(plan.messages.size>NotificationRules.MAX_CHILDREN)style.addLine("Остальные письма — в приложении")
             post(SUMMARY,100,NotificationCompat.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle("Новых писем: ${plan.messages.size}").setContentText("Разверните группу для просмотра писем").setNumber(plan.messages.size)

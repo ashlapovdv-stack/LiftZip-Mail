@@ -24,12 +24,14 @@ object NotificationRules {
         val pending=SyncRules.pendingNotifications(previous,arrived,messages)
         val hidden=dismissed.intersect(pending)
         val ready=messages.filter{
-            it.id in pending && it.id !in hidden && (it.contentCached || it.notificationPreview.isNotBlank())
+            it.id in pending && it.id !in hidden && (it.contentCached || NotificationText.plain(it.notificationPreview).isNotBlank())
         }.sortedWith(compareByDescending<MailItem>{it.date}.thenBy{it.id})
         return NotificationPlan(pending,hidden,ready)
     }
-    fun body(message: MailItem): String=if(!message.contentCached)message.notificationPreview else
-        ReplyText.split(message.body).current.trim().take(3000).ifBlank{if(message.attachments.isNotEmpty())"Письмо содержит вложения" else "Письмо без текста"}
-    fun shortBody(message: MailItem)=body(message).replace(Regex("\\s+")," ").take(180)
+    fun subject(message: MailItem)=message.subject.ifBlank{"Без темы"}
+    fun body(message: MailItem): String {
+        val text=if(message.contentCached)NotificationText.cached(message)else NotificationText.plain(message.notificationPreview)
+        return text.take(3000).trimEnd().ifBlank{if(message.attachments.isNotEmpty())"Письмо содержит вложения" else "Письмо без текста"}
+    }
     fun shouldRetry(result: SyncResult)=result.errors.isNotEmpty()
 }

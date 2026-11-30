@@ -127,10 +127,11 @@ class NotificationRulesTest {
         val reply=message.copy(body="Новый ответ\n\n> Старое письмо",htmlBody="<p>Новый ответ</p><blockquote><p>Старое письмо</p></blockquote>")
         assertEquals("Новый ответ",NotificationRules.body(reply))
     }
-    @Test fun expandedTextIsLongerThanTheShortPreviewButStillBounded() {
+    @Test fun expandedTextIsBoundedIndependentlyOfTheSubject() {
         val message=mail(1).copy(body="x".repeat(5000))
         assertEquals(3000,NotificationRules.body(message).length)
-        assertEquals(180,NotificationRules.shortBody(message).length)
+        assertEquals("Subject 1",NotificationRules.subject(message))
+        assertEquals("Без темы",NotificationRules.subject(message.copy(subject="")))
     }
     @Test fun aNewArrivalWaitsForItsExcerptAndIsShownWhenTheBodyArrivesWithoutANewArrival() {
         val message=mail(1).copy(contentCached=false,body="")
@@ -144,6 +145,13 @@ class NotificationRulesTest {
         assertEquals(listOf(downloaded,older),ready.messages)
         assertEquals("New reply",NotificationRules.body(ready.messages.first()))
     }
+    @Test fun aFormattingOnlyExcerptWaitsForTheActualContent() {
+        val message=mail(1).copy(contentCached=false,body="",notificationPreview="*_________________*\n[image: logo]")
+        val pending=NotificationRules.plan(emptySet(),setOf(message.id),listOf(message),emptySet())
+        assertEquals(setOf(message.id),pending.pending)
+        assertTrue(pending.messages.isEmpty())
+        assertEquals(listOf(message.copy(contentCached=true)),NotificationRules.plan(pending.pending,emptySet(),listOf(message.copy(contentCached=true)),emptySet()).messages)
+    }
     @Test fun readingAnArrivalWhileItsTextIsLoadingPreventsALaterNotification() {
         val message=mail(1).copy(contentCached=false,body="")
         val initial=NotificationRules.plan(emptySet(),setOf(message.id),listOf(message),emptySet())
@@ -155,7 +163,7 @@ class NotificationRulesTest {
     @Test fun anEmptyMessageWithAttachmentsHasAMeaningfulLabel() {
         assertEquals("Письмо содержит вложения",NotificationRules.body(mail(1).copy(body="",attachments=listOf(Attachment("0","a.pdf","application/pdf",1)))))
     }
-    @Test fun shortTextDoesNotKeepLineBreaksOrRepeatedWhitespace() {
-        assertEquals("one two three",NotificationRules.shortBody(mail(1).copy(body="one\n\n two\t three")))
+    @Test fun expandedTextKeepsParagraphsWithoutRepeatedWhitespace() {
+        assertEquals("one\n\ntwo three",NotificationRules.body(mail(1).copy(body="one\n\n\n two\t three")))
     }
 }

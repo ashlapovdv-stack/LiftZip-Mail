@@ -52,8 +52,8 @@ internal object NotificationPreview {
             }
             bytesLeft-=length
             val text=String(buffer,0,length,charset).trimEnd('\uFFFD')
-            val plain=if(html)HtmlMail.text(text)else text
-            return MailContent.snippet(ReplyText.split(plain).current).take(MailContent.PREVIEW_LENGTH)
+            val readable=if(html)NotificationText.html(text)else NotificationText.plain(text)
+            return readable.take(MailContent.PREVIEW_LENGTH).trimEnd()
         }
 
         return find(message)

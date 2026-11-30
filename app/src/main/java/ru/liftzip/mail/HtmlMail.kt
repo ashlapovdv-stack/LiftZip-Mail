@@ -156,6 +156,7 @@ object HtmlMail {
         return safe.body().html()
     }
     fun text(source: String)=text(source,true)
+    internal fun visibleText(source: String)=text(source,false)
     private fun text(source: String,includeLinkTargets: Boolean): String {
         val doc=Jsoup.parse(source)
         doc.select("head,style,$unsafe,[hidden]").remove()
@@ -212,7 +213,7 @@ object HtmlMail {
     private fun normalizedAttribution(value: String)=normalizedHistoryText(value).replace(Regex("\\s+:$"),":")
     // Link targets stay in the visible plain projection, but are not corroboration
     // evidence: an independent MIME plain alternative need not repeat anchor URLs.
-    private fun historyText(source: String)=text(source,false)
+    private fun historyText(source: String)=visibleText(source)
     private fun cssQuoteBoundary(element: Element): Boolean=element.attr("style").split(';').any{declaration->
         val parts=declaration.split(':',limit=2)
         parts.size==2 && parts[0].trim().lowercase() in setOf("border-left","border-inline-start") &&
