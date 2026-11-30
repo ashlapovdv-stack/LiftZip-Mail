@@ -9,10 +9,8 @@ import android.provider.ContactsContract
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -77,21 +75,18 @@ internal class ContactPhotoCache(private val context: Context) {
     return cache
 }
 
-@Composable internal fun SenderAvatar(sender: String,email: String,unread: Boolean,rowBackground: Color,photos: ContactPhotoCache?) {
+@Composable internal fun SenderAvatar(sender: String,email: String,rowBackground: Color,photos: ContactPhotoCache?) {
     val identity=email.trim().lowercase(Locale.ROOT).ifBlank{sender.trim().lowercase(Locale.ROOT)}
     val hue=remember(identity){(identity.hashCode().toUInt()%360u).toFloat()}
     val dark=rowBackground.luminance()<0.5f
-    val background=if(dark)Color.hsv(hue,0.48f,0.34f) else Color.hsv(hue,0.23f,0.91f)
+    val background=if(dark)Color.hsv(hue,0.48f,0.34f) else Color.hsv(hue,0.15f,0.92f)
     val ink=if(dark)Color.hsv(hue,0.20f,0.99f) else Color.hsv(hue,0.64f,0.30f)
     val initials=remember(sender){sender.split(Regex("\\s+")).filter{it.isNotBlank()}.take(2).joinToString(""){it.take(1)}.uppercase(Locale.ROOT).ifBlank{"?"}}
     val image by key(photos,email){produceState<ImageBitmap?>(null){value=photos?.photo(email)}}
-    Box(Modifier.fillMaxSize().testTag("sender-avatar")) {
-        Box(Modifier.fillMaxSize().clip(CircleShape).background(background),contentAlignment=Alignment.Center) {
-            val photo=image
-            if(photo!=null)Image(photo,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-            else Text(initials,color=ink,fontSize=20.sp,lineHeight=24.sp,fontWeight=FontWeight.SemiBold,maxLines=1)
-        }
-        if(unread)Box(Modifier.align(Alignment.TopEnd).size(13.dp).background(MaterialTheme.colorScheme.primary,CircleShape)
-            .border(2.dp,rowBackground,CircleShape).testTag("unread-avatar-dot"))
+    Box(Modifier.fillMaxSize().testTag("sender-avatar").clip(CircleShape).background(background),
+        contentAlignment=Alignment.Center) {
+        val photo=image
+        if(photo!=null)Image(photo,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+        else Text(initials,color=ink,fontSize=20.sp,lineHeight=24.sp,fontWeight=FontWeight.Medium,maxLines=1)
     }
 }

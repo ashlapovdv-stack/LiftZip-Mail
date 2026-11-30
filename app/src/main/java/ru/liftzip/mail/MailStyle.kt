@@ -2,7 +2,7 @@ package ru.liftzip.mail
 
 enum class MailStyle(val key: String,val title: String,val detail: String) {
     STANDARD("standard","Стандартный","Привычный вид приложения"),
-    COZY("cozy","Уютный","Тёплый фон, кот на ветке и мягкие карточки"),
+    COZY("cozy","Уютный","Тёплый фон и кот на ветке"),
     BUSINESS("business","Деловой","Голубой рабочий стол и синие акценты"),
     FOREST("forest","Forest · Лес","Солнечный хвойный лес и мягкий зелёный фон"),
     FROST("frost","Frost · Горы","Снежные вершины и светло-голубые акценты"),

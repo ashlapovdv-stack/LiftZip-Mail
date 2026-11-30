@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -62,6 +63,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -787,8 +789,12 @@ private val Paper=Color(0xFFF8F9F6)
                                 Text(if(query.isNotBlank())"Попробуйте другое слово" else "Потяните список вниз для проверки почты",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }}
-                        items(visible,key={it.id}){m->MailRow(m,s.accounts.find{it.id==m.accountId},onOpen={if(selectionMode)toggle(m.id)else {memory.rememberPosition();onOpen(m)}},
-                            onSelect=({toggle(m.id)}).takeUnless{s.startupInbox},selectionMode=selectionMode,checked=m.id in selected,onStar={onStar(m)},busy=s.busy || s.startupInbox,contactPhotos=contactPhotos)}
+                        itemsIndexed(visible,key={_,m->m.id}) { index,m->
+                            MailRow(m,s.accounts.find{it.id==m.accountId},onOpen={if(selectionMode)toggle(m.id)else {memory.rememberPosition();onOpen(m)}},
+                                onSelect=({toggle(m.id)}).takeUnless{s.startupInbox},selectionMode=selectionMode,checked=m.id in selected,
+                                onStar={onStar(m)},busy=s.busy || s.startupInbox,contactPhotos=contactPhotos,
+                                first=index==0,last=index==visible.lastIndex)
+                        }
                         if(historyFooter)item(key="history-footer") {
                             Column(Modifier.fillMaxWidth().padding(horizontal=22.dp,vertical=20.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                                 Text(if(total==null)"Загружено $loaded писем" else "Загружено $loaded из $total",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -813,62 +819,91 @@ private fun folderIcon(folder: MailFolder)=when(folder){MailFolder.INBOX->Icons.
 }
 private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis()-time<24*3600000L)"HH:mm" else "d MMM",Locale("ru")).format(Date(time))
 
-@Composable private fun MailRow(m: MailItem,account: MailAccount?,onOpen: ()->Unit,onSelect: (() -> Unit)?,selectionMode: Boolean,checked: Boolean,onStar: ()->Unit,busy: Boolean,contactPhotos: ContactPhotoCache?) {
+@Composable internal fun MailRow(
+    m: MailItem, account: MailAccount?, onOpen: ()->Unit, onSelect: (() -> Unit)?,
+    selectionMode: Boolean, checked: Boolean, onStar: ()->Unit, busy: Boolean,
+    contactPhotos: ContactPhotoCache?, first: Boolean=false, last: Boolean=false
+) {
     val colors=MaterialTheme.colorScheme
-    val card=LocalMailStyle.current!=MailStyle.STANDARD
-    val background=when {
-        checked->colors.primaryContainer
-        card->colors.surfaceContainer
-        else->colors.surface
-    }
-    val shape=RoundedCornerShape(14.dp)
-    val frame=if(card)Modifier.padding(horizontal=10.dp,vertical=3.dp).clip(shape)
-        .border(1.dp,colors.outlineVariant.copy(alpha=0.55f),shape) else Modifier
+    val decorative=LocalMailStyle.current!=MailStyle.STANDARD
+    val listBackground=if(decorative)colors.surfaceContainer else colors.surface
+    val background=if(checked)colors.primaryContainer else listBackground
     val ink=if(checked)colors.onPrimaryContainer else colors.onSurface
-    val secondaryInk=if(checked)colors.onPrimaryContainer else colors.onSurfaceVariant
+    val secondaryInk=lerp(if(checked)colors.onPrimaryContainer else colors.onSurfaceVariant,background,0.18f)
+    val frame=if(decorative) {
+        val top=if(first)20.dp else 0.dp
+        val bottom=if(last)20.dp else 0.dp
+        Modifier.padding(horizontal=11.dp).clip(RoundedCornerShape(
+            topStart=top,topEnd=top,bottomStart=bottom,bottomEnd=bottom))
+    } else Modifier
     val mailboxColor=accountColor(account)
     val date=remember(m.date,System.currentTimeMillis()/60_000L){displayDate(m.date)}
-    val sender=remember(m.sender,m.senderEmail){HeaderText.displayName(m.sender).trim().ifBlank{m.senderEmail.ifBlank{"Неизвестный отправитель"}}}
-    Row(frame.fillMaxWidth().background(background).testTag("mail-row:${m.id}")
-        .combinedClickable(onClick=onOpen,onLongClick=onSelect,onLongClickLabel="Выделить письмо")
-        .semantics{stateDescription=if(m.unread)"Не прочитано" else "Прочитано";selected=checked}
-        .padding(start=12.dp,end=8.dp,top=9.dp,bottom=9.dp),verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.size(52.dp),contentAlignment=Alignment.Center) {
-            if(selectionMode)Checkbox(checked=checked,onCheckedChange={onSelect?.invoke()},modifier=Modifier.fillMaxSize())
-            else SenderAvatar(sender,m.senderEmail,m.unread,background,contactPhotos)
-        }
-        Column(Modifier.weight(1f).padding(start=12.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text(sender,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,
-                    fontWeight=if(m.unread)FontWeight.Bold else FontWeight.SemiBold,fontSize=16.sp,lineHeight=20.sp,color=ink)
-                Text(date,Modifier.padding(start=8.dp),fontSize=12.sp,lineHeight=16.sp,color=secondaryInk,maxLines=1)
-            }
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(m.subject.ifBlank{"Без темы"},maxLines=1,overflow=TextOverflow.Ellipsis,
-                        fontWeight=if(m.unread)FontWeight.SemiBold else FontWeight.Normal,fontSize=15.sp,lineHeight=19.sp,color=ink)
-                    val snippet=remember(m.body){MailContent.snippet(m.body)}
-                    Text(if(!m.contentCached)"Текст загрузится при открытии" else snippet,maxLines=1,overflow=TextOverflow.Ellipsis,
-                        fontSize=13.sp,lineHeight=17.sp,color=secondaryInk,modifier=Modifier.padding(top=2.dp))
-                    Row(Modifier.padding(top=4.dp),verticalAlignment=Alignment.CenterVertically) {
-                        if(account!=null)Text(account.name,Modifier.weight(1f,fill=false)
-                            .background(mailboxColor.background,RoundedCornerShape(8.dp)).padding(horizontal=7.dp,vertical=2.dp),maxLines=1,overflow=TextOverflow.Ellipsis,
-                            fontSize=11.sp,lineHeight=15.sp,fontWeight=FontWeight.Medium,color=mailboxColor.foreground)
-                        if(m.attachments.isNotEmpty()||m.outgoing.isNotEmpty()){Spacer(Modifier.width(6.dp));Icon(Icons.Outlined.AttachFile,"Есть вложения",Modifier.size(14.dp),tint=secondaryInk)}
-                        if(m.answered){Spacer(Modifier.width(5.dp));Icon(Icons.AutoMirrored.Outlined.Reply,"Ответили",Modifier.size(16.dp),tint=secondaryInk)}
-                        if(m.forwarded){Spacer(Modifier.width(5.dp));Icon(Icons.AutoMirrored.Outlined.Forward,"Переслали",Modifier.size(16.dp),tint=secondaryInk)}
-                    }
-                    if(m.delivery=="uncertain")Text("Результат отправки неизвестен",color=colors.error,style=MaterialTheme.typography.labelSmall)
-                }
-                Box(Modifier.size(48.dp)) {
-                    if(!selectionMode)IconButton(onClick=onStar,enabled=!busy,modifier=Modifier.fillMaxSize()) {
-                        Icon(if(m.starred)Icons.Outlined.Star else Icons.Outlined.StarOutline,if(m.starred)"Убрать из избранного" else "В избранное",Modifier.size(22.dp),tint=if(m.starred)colors.primary else colors.outline)
-                    }
-                }
-            }
-        }
+    val sender=remember(m.sender,m.senderEmail) {
+        HeaderText.displayName(m.sender).trim().ifBlank{m.senderEmail.ifBlank{"Неизвестный отправитель"}}
     }
-    if(!card)HorizontalDivider(Modifier.padding(start=76.dp,end=12.dp),color=colors.outlineVariant.copy(alpha=0.55f))
+    val snippet=remember(m.body){MailContent.snippet(m.body)}
+    val messageWeight=if(m.unread)FontWeight.SemiBold else FontWeight.Normal
+
+    Column(frame.fillMaxWidth().background(background).testTag("mail-row:${m.id}")
+        .combinedClickable(onClick=onOpen,onLongClick=onSelect,onLongClickLabel="Выделить письмо")
+        .semantics{stateDescription=if(m.unread)"Не прочитано" else "Прочитано";selected=checked}) {
+        Row(Modifier.fillMaxWidth().padding(start=10.dp,end=10.dp,top=8.dp,bottom=8.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.width(64.dp),horizontalAlignment=Alignment.CenterHorizontally,
+                verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.size(48.dp),contentAlignment=Alignment.Center) {
+                    if(selectionMode)Checkbox(checked=checked,onCheckedChange={onSelect?.invoke()},modifier=Modifier.fillMaxSize())
+                    else SenderAvatar(sender,m.senderEmail,background,contactPhotos)
+                }
+                if(account!=null)Text(account.name,Modifier.testTag("mail-row-account")
+                    .widthIn(max=64.dp).background(mailboxColor.background,RoundedCornerShape(7.dp))
+                    .padding(horizontal=6.dp,vertical=1.dp),maxLines=1,overflow=TextOverflow.Ellipsis,
+                    fontSize=10.sp,lineHeight=14.sp,fontWeight=FontWeight.Medium,color=mailboxColor.foreground)
+            }
+            Column(Modifier.weight(1f).padding(start=6.dp)) {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    // Reserve the same gutter for every sender so read-state changes never shift the text.
+                    Box(Modifier.width(12.dp),contentAlignment=Alignment.CenterStart) {
+                        if(m.unread)Box(Modifier.size(8.dp).background(colors.primary,CircleShape).testTag("unread-message-dot"))
+                    }
+                    Text(sender,Modifier.weight(1f).testTag("mail-row-sender"),maxLines=1,overflow=TextOverflow.Ellipsis,
+                        fontWeight=messageWeight,fontSize=16.sp,lineHeight=20.sp,color=ink)
+                    Text(date,Modifier.padding(start=7.dp),fontSize=12.sp,lineHeight=16.sp,color=secondaryInk,maxLines=1)
+                }
+                Text(m.subject.ifBlank{"Без темы"},Modifier.fillMaxWidth().padding(start=12.dp).testTag("mail-row-subject"),
+                    maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=messageWeight,fontSize=16.sp,lineHeight=21.sp,color=ink)
+                Row(Modifier.fillMaxWidth().padding(start=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Text(if(!m.contentCached)"Текст загрузится при открытии" else snippet,
+                        Modifier.weight(1f).testTag("mail-row-preview"),maxLines=1,overflow=TextOverflow.Ellipsis,
+                        fontSize=13.sp,lineHeight=17.sp,color=secondaryInk)
+                    if(m.attachments.isNotEmpty()||m.outgoing.isNotEmpty()) {
+                        Spacer(Modifier.width(5.dp))
+                        Icon(Icons.Outlined.AttachFile,"Есть вложения",Modifier.size(14.dp),tint=secondaryInk)
+                    }
+                    if(m.answered) {
+                        Spacer(Modifier.width(5.dp))
+                        Icon(Icons.AutoMirrored.Outlined.Reply,"Ответили",Modifier.size(16.dp),tint=secondaryInk)
+                    }
+                    if(m.forwarded) {
+                        Spacer(Modifier.width(5.dp))
+                        Icon(Icons.AutoMirrored.Outlined.Forward,"Переслали",Modifier.size(16.dp),tint=secondaryInk)
+                    }
+                    // Keep the action slot while selecting so preview width and row height remain stable.
+                    Box(Modifier.size(32.dp),contentAlignment=Alignment.Center) {
+                        if(!selectionMode)IconButton(onClick=onStar,enabled=!busy,modifier=Modifier.fillMaxSize()) {
+                            Icon(if(m.starred)Icons.Outlined.Star else Icons.Outlined.StarOutline,
+                                if(m.starred)"Убрать из избранного" else "В избранное",Modifier.size(21.dp),
+                                tint=if(m.starred)colors.primary else colors.outline)
+                        }
+                    }
+                }
+                if(m.delivery=="uncertain")Text("Результат отправки неизвестен",Modifier.padding(start=12.dp),
+                    color=colors.error,style=MaterialTheme.typography.labelSmall)
+            }
+        }
+        HorizontalDivider(Modifier.padding(start=92.dp,end=10.dp),
+            color=if(last)Color.Transparent else lerp(colors.outlineVariant,listBackground,0.55f))
+    }
 }
 
 @Composable internal fun ReaderScreen(m: MailItem,account: MailAccount?,busy: Boolean,ownAddresses: List<String>,attachmentBusy: Set<String>,onBack: ()->Unit,onStar: ()->Unit,onInline: suspend (Attachment)->OpenedAttachment,onLink: (String)->Unit,onDownload: (Attachment)->Unit,onOpenAttachment: (Attachment)->Unit,onOpenLocal: (OutgoingFile)->Unit,onReply: ()->Unit,onForward: ()->Unit,onSpam: (() -> Unit)?=null,onThumbnail: (suspend (Attachment)->OpenedAttachment)?=null,loadingError: String?=null,onRetryLoad: ()->Unit={},onSaveOriginal: (() -> Unit)?=null,onDelete: (() -> Unit)?=null) {
