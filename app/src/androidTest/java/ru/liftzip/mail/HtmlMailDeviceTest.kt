@@ -74,6 +74,65 @@ class HtmlMailDeviceTest {
         rule.waitUntil(5000){var fit=false;rule.runOnUiThread{fit=kotlin.math.abs(view.scale-scale)<scale*0.05f};fit}
         rule.runOnIdle{assertFalse(view.canScrollHorizontally(1))}
     }
+    @Test fun aWideSpreadsheetTableKeepsWordsIntactAtReadingWidth() {
+        fun emptyCells(count: Int,fixedWidth: Boolean=false): String {
+            val width=if(fixedWidth)"width:64px;" else ""
+            return "<td style='${width}height:19px;padding:1px;white-space:nowrap'></td>".repeat(count)
+        }
+        // A spreadsheet pasted into an email can represent each paragraph as
+        // a differently merged range in a large grid of empty columns.
+        val source="""
+            <p>Пересланное сообщение</p>
+            <table width='1920' style='border-collapse:collapse;width:1920px'>
+              <colgroup><col width='64' style='width:48pt'></colgroup>
+              <tr>${emptyCells(1,true)}
+                <td colspan='2' style='width:128px;padding:1px;white-space:nowrap'>
+                  <span style='font-size:14px;line-height:20px'><span style='color:#008000'>Здравствуйте,</span></span>
+                </td>${emptyCells(27,true)}</tr>
+              <tr>${emptyCells(30)}</tr>
+              <tr>${emptyCells(1)}<td colspan='28' style='padding:1px;white-space:nowrap'>
+                <div style='font-size:14px;line-height:20px'>Тестовый текст письма с несколькими словами в каждой строке.<br>Второй абзац с дополнительной информацией.</div>
+              </td>${emptyCells(1)}</tr>
+              <tr>${emptyCells(30)}</tr>
+              <tr>${emptyCells(1)}<td colspan='3' style='padding:1px;white-space:nowrap'>Длинное наименование</td>${emptyCells(26)}</tr>
+            </table><p>Конец сообщения</p>
+        """.trimIndent()
+        val document=HtmlMail.document(source,"",emptyList(),background="#ffffff")
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val loaded=AtomicBoolean()
+        lateinit var view: MailHtmlWebView
+        rule.setContent {
+            Box(Modifier.width(300.dp)) {
+                AndroidView(factory={MailHtmlWebView(context,{null},{},{},{loaded.set(true)}).also{view=it;it.show(document)}},
+                    modifier=Modifier.fillMaxWidth().height(460.dp),onRelease={it.release()})
+            }
+        }
+        rule.waitUntil(15_000){loaded.get()}
+        var scale=0f
+        rule.runOnIdle {
+            scale=view.scale
+            assertTrue("The wide table must not shrink the whole message",scale>=view.resources.displayMetrics.density*0.95f)
+            assertFalse("Only the table may need horizontal scrolling",view.canScrollHorizontally(1))
+        }
+        var glyphs: android.graphics.Rect?=null
+        rule.waitUntil(10_000) {
+            val pixels=rule.onRoot().captureToImage().toPixelMap()
+            var left=pixels.width;var right=-1;var top=pixels.height;var bottom=-1
+            for(y in 0 until pixels.height)for(x in 0 until pixels.width) {
+                val color=pixels[x,y]
+                if(color.green>0.35f && color.red<0.25f && color.blue<0.25f) {
+                    left=minOf(left,x);right=maxOf(right,x);top=minOf(top,y);bottom=maxOf(bottom,y)
+                }
+            }
+            if(right>=left)glyphs=android.graphics.Rect(left,top,right+1,bottom+1)
+            glyphs!=null
+        }
+        val bounds=requireNotNull(glyphs)
+        saveDeviceScreenshot(rule,"html-spreadsheet-fit")
+        assertTrue("The greeting must be painted on one line, actual text bounds: $bounds at scale $scale",
+            bounds.height()<=22*scale && bounds.width()>=60*scale)
+        assertEquals(1,matches(view,"Конец сообщения"))
+    }
     @Test fun replacingDocumentIgnoresOldReadinessAndKeepsTheNewBody() {
         val c=ApplicationProvider.getApplicationContext<Context>();val ready=AtomicInteger()
         val first=HtmlMail.document("<p>Старый документ</p>","",emptyList(),identity="old")
