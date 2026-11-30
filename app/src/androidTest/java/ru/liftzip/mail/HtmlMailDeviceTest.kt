@@ -75,9 +75,15 @@ class HtmlMailDeviceTest {
         rule.runOnIdle{assertFalse(view.canScrollHorizontally(1))}
     }
     @Test fun aWideSpreadsheetTableKeepsWordsIntactAtReadingWidth() {
+        checkSpreadsheetTable("")
+    }
+    @Test fun spreadsheetWithNonbreakingBlankCellsKeepsWordsIntactAtReadingWidth() {
+        checkSpreadsheetTable("&nbsp;")
+    }
+    private fun checkSpreadsheetTable(blank: String) {
         fun emptyCells(count: Int,fixedWidth: Boolean=false): String {
             val width=if(fixedWidth)"width:64px;" else ""
-            return "<td style='${width}height:19px;padding:1px;white-space:nowrap'></td>".repeat(count)
+            return "<td style='${width}height:19px;padding:1px;white-space:nowrap'>$blank</td>".repeat(count)
         }
         // A spreadsheet pasted into an email can represent each paragraph as
         // a differently merged range in a large grid of empty columns.
@@ -128,7 +134,7 @@ class HtmlMailDeviceTest {
             glyphs!=null
         }
         val bounds=requireNotNull(glyphs)
-        saveDeviceScreenshot(rule,"html-spreadsheet-fit")
+        saveDeviceScreenshot(rule,if(blank.isEmpty())"html-spreadsheet-fit" else "html-spreadsheet-nbsp-fit")
         assertTrue("The greeting must be painted on one line, actual text bounds: $bounds at scale $scale",
             bounds.height()<=22*scale && bounds.width()>=60*scale)
         assertEquals(1,matches(view,"Конец сообщения"))
