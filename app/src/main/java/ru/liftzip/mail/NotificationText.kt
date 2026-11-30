@@ -2,19 +2,18 @@ package ru.liftzip.mail
 
 import java.net.URI
 
-/** The notification is a short, readable projection of the message's current text. */
+/** A compact, naturally wrapping preview, independent of the sender's page layout. */
 internal object NotificationText {
     private const val MAX_PLAIN_LENGTH=8*1024
     private const val MAX_HTML_LENGTH=32*1024
     private val starEmphasis=Regex("""(?<![\p{L}\p{N}*])(\*{1,2})(?![\s*])([^*]*?[^\s*])\1(?![\p{L}\p{N}*])""")
     private val underlineEmphasis=Regex("""(?<![\p{L}\p{N}_])(_{1,2})(?![\s_])([^_]*?[^\s_])\1(?![\p{L}\p{N}_])""")
     private val repeatedAddress=Regex("""(?i)(?<![\p{L}\p{N}])((?:https?://|www\.)[^\s<>()]+)\s*\(\s*(https?://[^\s<>()]+)\s*\)""")
-    private val separator=Regex("""^[* \t]*([_\-─━])\1{7,}[* \t]*$""")
-    private val spaces=Regex("[ \\t\\u00a0]+");private val blankLines=Regex("\\n{3,}")
+    private val whitespace=Regex("[\\s\\p{Z}]+")
 
     fun plain(source: String)=plainCurrent(ReplyText.split(source.take(MAX_PLAIN_LENGTH)).current)
 
-    fun html(source: String)=paragraphs(ReplyText.split(HtmlMail.visibleText(source.take(MAX_HTML_LENGTH))).current)
+    fun html(source: String)=compact(ReplyText.split(HtmlMail.visibleText(source.take(MAX_HTML_LENGTH))).current)
 
     fun cached(message: MailItem): String {
         val plain=ReplyText.split(message.body.take(MAX_PLAIN_LENGTH))
@@ -34,7 +33,7 @@ internal object NotificationText {
             val label=match.groupValues[1]
             if(sameAddress(label,match.groupValues[2]))label else match.value
         }
-        return paragraphs(links)
+        return compact(links)
     }
 
     private fun sameAddress(label: String,target: String): Boolean {
@@ -53,8 +52,14 @@ internal object NotificationText {
             a.rawQuery==b.rawQuery && a.rawFragment==b.rawFragment
     }
 
-    private fun paragraphs(source: String)=MailContent.withoutImageLabels(source)
-        .replace("\r\n","\n").replace('\r','\n')
-        .lineSequence().map{spaces.replace(it," ").trim()}.joinToString("\n"){if(separator.matches(it))"" else it}
-        .replace(blankLines,"\n\n").trim()
+    // HTML tables, lists, hard-wrapped plain text and cached excerpts all
+    // contribute the same spacing. Quote recognition happens before this step.
+    private fun compact(source: String)=whitespace.splitToSequence(MailContent.withoutImageLabels(source))
+        .filter{it.isNotEmpty() && !isDivider(it)}.joinToString(" ")
+
+    private fun isDivider(token: String): Boolean {
+        val line=token.trim('*')
+        if(line.isEmpty())return token.length>=8
+        return line.length>=8 && line.first() in "_-─━" && line.all{it==line.first()}
+    }
 }

@@ -32,8 +32,9 @@ class NotificationDeviceTest {
         val message=MailItem("notification-$preferences",account.id,uid=15,validity=1,sender="Отправитель",senderEmail="sender@example.com",
             recipients=account.email,subject="Заказ готов",body="",date=System.currentTimeMillis(),unread=true,contentCached=false,
             notificationPreview="*____________________________*\n*Деталь готова*\n*www.example.com ( https://example.com/ )*")
-        val full=message.copy(contentCached=true,body=message.notificationPreview,
-            htmlBody="<p>Деталь готова</p><p><a href='https://example.com/'>www.example.com</a></p><p>Дополнительный текст</p>")
+        val full=message.copy(contentCached=true,body=message.notificationPreview+"\nДополнительный текст\nКод Количество A-17 2",
+            htmlBody="<p>Деталь готова</p><p><a href='https://example.com/'>www.example.com</a></p><p>Дополнительный текст</p>"+
+                "<table><tr><th>Код</th><th>Количество</th></tr><tr><td>A-17</td><td>2</td></tr></table>")
         val tag="mail:${message.id}"
         fun awaitText(expected: String): Notification {
             val end=SystemClock.elapsedRealtime()+5000
@@ -47,12 +48,12 @@ class NotificationDeviceTest {
         try {
             assertTrue(MailNotifications.access(context).canPost)
             notifications.reconcile(listOf(message),setOf(message.id),listOf(account))
-            val first=awaitText("Заказ готов\n\nДеталь готова\nwww.example.com")
+            val first=awaitText("Заказ готов\n\nДеталь готова www.example.com")
             assertEquals("Отправитель",first.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
             assertEquals("Заказ готов",first.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
             assertEquals("Рабочий",first.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
             notifications.reconcile(listOf(MailContent.preview(full)),accounts=listOf(account)){NotificationRules.body(full)}
-            val cached=awaitText("Заказ готов\n\nДеталь готова\nwww.example.com\nДополнительный текст")
+            val cached=awaitText("Заказ готов\n\nДеталь готова www.example.com Дополнительный текст Код Количество A-17 2")
             assertEquals("Заказ готов",cached.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
             assertTrue((cached.flags and Notification.FLAG_ONLY_ALERT_ONCE)!=0)
         } finally {
