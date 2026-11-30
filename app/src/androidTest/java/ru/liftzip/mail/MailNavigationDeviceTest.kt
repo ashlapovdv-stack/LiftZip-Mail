@@ -69,6 +69,15 @@ class MailNavigationDeviceTest {
         rule.runOnIdle{assertEquals(setOf("junk") to true,move)}
         saveDeviceScreenshot(rule,"spam-actions")
     }
+    @Test fun selectionShortcutsMoveOnlyTheChosenMessageToSpamAndCanRestoreIt() {
+        screen()
+        rule.onNodeWithTag("mail-row:m").performTouchInput{longClick()}
+        rule.onNodeWithContentDescription("В спам").assertIsDisplayed().performClick()
+        rule.runOnIdle{assertEquals(setOf("m") to false,move);path.value="Spam";folder.value=MailFolder.INBOX}
+        rule.onNodeWithTag("mail-row:junk").performTouchInput{longClick()}
+        rule.onNodeWithContentDescription("Не спам · во Входящие").assertIsDisplayed().performClick()
+        rule.runOnIdle{assertEquals(setOf("junk") to true,move)}
+    }
     @Test fun readerExposesSpamAndRestoreActions() {
         var requests=0
         val current=mutableStateOf(message)

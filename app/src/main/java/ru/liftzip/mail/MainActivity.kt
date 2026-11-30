@@ -503,7 +503,6 @@ private val Paper=Color(0xFFF8F9F6)
     var checked by remember { mutableStateOf(arrayListOf<String>()) }
     var exitRequested by rememberSaveable { mutableStateOf(false) }
     var deleting by remember{mutableStateOf<Set<String>?>(null)}
-    var selectionMenu by remember{mutableStateOf(false)}
     val controlsProgress=memory.controlsProgress
     val bottomVisible=memory.bottomVisible
     val focus=LocalFocusManager.current
@@ -624,7 +623,6 @@ private val Paper=Color(0xFFF8F9F6)
         if(!scrollable)showPanels()
     }
     val forceControls by rememberUpdatedState(!s.autoHidePanels || scrollableContent==false)
-    LaunchedEffect(selectionMode){if(!selectionMode)selectionMenu=false}
     LaunchedEffect(selectionMode){snapshotFlow{if(bottomVisible.value)listOfNotNull(navigationTop,fabTop.takeUnless{selectionMode}).minOrNull()else null}.distinctUntilChanged().collect{anchorCallback(it)}}
     val scrollControls=remember(memory,chrome,focus,keyboard,density){InboxScrollConnection(chrome,controlsProgress,bottomVisible,
         forced={forceControls},canPull={!memory.list.canScrollBackward},refreshing={latestRefreshing},
@@ -641,29 +639,20 @@ private val Paper=Color(0xFFF8F9F6)
     fun toggle(id: String){checked=ArrayList(if(id in selected)selected-id else selected+id)}
     fun mark(unread: Boolean){onMarkRead(selected,unread){updated->checked=ArrayList(checked.filter{it !in updated})}}
     fun spam(toInbox: Boolean){onSpam(selected,toInbox){updated->checked=ArrayList(checked.filter{it !in updated})}}
+    fun selectAll(){
+        val ids=if(usesLocalPages)SyncRules.activeMessages(s.messages,s.accounts,accountId)
+            .filter{it.localFolder=="inbox"}.map{it.id} else visibleIds
+        checked=ArrayList(ids)
+    }
     val selectedRows=remember(selectionById,selected){selected.mapNotNull(selectionById::get)}
     val canSpam=selectedRows.isNotEmpty() && selectedRows.all{SpamRules.eligible(it,false)}
     val canRestore=selectedRows.isNotEmpty() && selectedRows.all{SpamRules.eligible(it,true)}
-    val selectionActions: @Composable ()->Unit = {
-        TopAppBar(modifier=if(style==MailStyle.STANDARD)Modifier else Modifier.height(DecorativeHeaderHeight),
-                    windowInsets=WindowInsets(0,0,0,0),title={Text("Выбрано: ${selected.size}",maxLines=1,overflow=TextOverflow.Ellipsis)},navigationIcon={IconButton(onClick={checked=arrayListOf()},enabled=!s.busy){Icon(Icons.Outlined.Close,"Снять выделение")}},actions={
-                    IconButton(onClick={deleting=selected.toSet()},enabled=!s.busy){Icon(Icons.Outlined.DeleteOutline,"Удалить выбранные письма")}
-                    Box {
-                        IconButton(onClick={selectionMenu=true},enabled=!s.busy){Icon(Icons.Outlined.MoreVert,"Действия с выбранными письмами")}
-                        DropdownMenu(expanded=selectionMenu,onDismissRequest={selectionMenu=false}) {
-                            DropdownMenuItem(text={Text("Выбрать все загруженные")},leadingIcon={Icon(Icons.Outlined.SelectAll,null)},onClick={
-                                selectionMenu=false
-                                val ids=if(usesLocalPages)SyncRules.activeMessages(s.messages,s.accounts,accountId)
-                                    .filter{it.localFolder=="inbox"}.map{it.id} else visibleIds
-                                checked=ArrayList(ids)
-                            })
-                            DropdownMenuItem(text={Text("Отметить прочитанными")},leadingIcon={Icon(Icons.Outlined.MarkEmailRead,null)},onClick={selectionMenu=false;mark(false)})
-                            DropdownMenuItem(text={Text("Отметить непрочитанными")},leadingIcon={Icon(Icons.Outlined.MarkEmailUnread,null)},onClick={selectionMenu=false;mark(true)})
-                            if(canSpam)DropdownMenuItem(text={Text("В спам")},leadingIcon={Icon(Icons.Outlined.Report,null)},onClick={selectionMenu=false;spam(false)})
-                            if(canRestore)DropdownMenuItem(text={Text("Не спам · во Входящие")},leadingIcon={Icon(Icons.Outlined.MoveToInbox,null)},onClick={selectionMenu=false;spam(true)})
-                        }
-                    }
-                })
+    val selectionActions=buildList {
+        add(SelectionAction("Выбрать все загруженные",Icons.Outlined.SelectAll,::selectAll))
+        add(SelectionAction("Отметить прочитанными",Icons.Outlined.MarkEmailRead){mark(false)})
+        add(SelectionAction("Отметить непрочитанными",Icons.Outlined.MarkEmailUnread){mark(true)})
+        if(canSpam)add(SelectionAction("В спам",Icons.Outlined.Report){spam(false)})
+        if(canRestore)add(SelectionAction("Не спам · во Входящие",Icons.Outlined.MoveToInbox){spam(true)})
     }
     deleting?.let{ids->
         val rows=s.messages.filter{it.id in ids}
@@ -760,7 +749,7 @@ private val Paper=Color(0xFFF8F9F6)
         },overlay={
             if(selectionMode)Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).testTag("inbox-selection-actions")) {
-                selectionActions()
+                SelectionToolbar(style,selected.size,!s.busy,selectionActions,onClear={checked=arrayListOf()},onDelete={deleting=selected.toSet()})
             }
 
             val showTop by remember(memory){derivedStateOf {

@@ -39,6 +39,9 @@ class AppearanceDeviceTest {
         val before=row.fetchSemanticsNode().boundsInRoot.top
         row.performTouchInput{longClick()}
         rule.onNodeWithContentDescription("Удалить выбранные письма").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Выбрать все загруженные").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Отметить прочитанными").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Отметить непрочитанными").assertIsDisplayed()
         assertEquals("Selection must not reposition the list",before,row.fetchSemanticsNode().boundsInRoot.top,1f)
         saveDeviceScreenshot(rule,"selection-hidden-inbox")
         rule.onNodeWithContentDescription("Действия с выбранными письмами").assertIsDisplayed().performClick()

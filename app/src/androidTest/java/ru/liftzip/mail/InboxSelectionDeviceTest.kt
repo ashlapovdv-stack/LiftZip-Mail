@@ -1,10 +1,20 @@
 package ru.liftzip.mail
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MarkEmailRead
+import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.Report
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.*
 import org.junit.Rule
@@ -38,6 +48,7 @@ class InboxSelectionDeviceTest {
     private fun checkSelection(style: MailStyle) {
         val count=mutableIntStateOf(5)
         val memory=InboxMemory()
+        var marked: Pair<Set<String>,Boolean>?=null
         rule.runOnUiThread{rule.activity.edgeMailWindow()}
         rule.setContent {
             val messages=remember(count.intValue){(0 until count.intValue).map{i->
@@ -48,7 +59,7 @@ class InboxSelectionDeviceTest {
             MailTheme(style){InboxScreen(UiState(loaded=true,style=style,accounts=listOf(account),messages=messages),
                 null,MailFolder.DRAFTS,null,memory,onAccount={},onEnable={_,_->},onFolder={},onServerFolder={},onQueue={},
                 onAdd={},onExit={error("Selection must close before navigation")},onNoticeAnchor={},onSettings={},onDelivery={},
-                onRefresh={},onCompose={},onStar={},onMarkRead={_,_,_->},onDelete={_,_->},onSearch={},onOpen={error("Long press must select")})}
+                onRefresh={},onCompose={},onStar={},onMarkRead={ids,unread,done->marked=ids to unread;done(ids)},onDelete={_,_->},onSearch={},onOpen={error("Long press must select")})}
         }
         rule.waitUntil(15_000){rule.onAllNodesWithTag("mail-row:selection-1").fetchSemanticsNodes().isNotEmpty()}
         rule.waitForIdle()
@@ -62,7 +73,32 @@ class InboxSelectionDeviceTest {
         row(0).performClick()
         rule.onNodeWithText("Выбрано: 2").assertIsDisplayed()
         sameGeometry(first,geometry(0));sameGeometry(second,geometry(1))
+        val labels=listOf("Выбрать все загруженные","Отметить прочитанными","Отметить непрочитанными")
+        labels.forEach{rule.onNodeWithContentDescription(it).assertIsDisplayed().assertHasClickAction()}
         saveDeviceScreenshot(rule,"selection-${style.key}-active")
+        rule.onNodeWithContentDescription("Снять выделение").performClick()
+        sameGeometry(first,geometry(0));sameGeometry(second,geometry(1))
+        assertEquals(initialPosition,memory.position())
+
+        row(1).performTouchInput{longClick()}
+        rule.onNodeWithContentDescription("Выбрать все загруженные").performClick()
+        rule.onNodeWithText("Выбрано: 5").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Отметить прочитанными").performClick()
+        rule.runOnIdle{assertEquals((0 until 5).map{"selection-$it"}.toSet() to false,marked)}
+        rule.onNodeWithContentDescription("Снять выделение").assertDoesNotExist()
+        row(0).performTouchInput{longClick()}
+        rule.onNodeWithContentDescription("Отметить непрочитанными").performClick()
+        rule.runOnIdle{assertEquals(setOf("selection-0") to true,marked)}
+        row(1).performTouchInput{longClick()}
+        rule.onNodeWithContentDescription("Действия с выбранными письмами").performClick()
+        labels.forEach{rule.onNodeWithText(it).assertIsDisplayed().assertHasClickAction()}
+        rule.onNodeWithText("Отметить прочитанными").performClick()
+        rule.runOnIdle{assertEquals(setOf("selection-1") to false,marked)}
+        row(1).performTouchInput{longClick()}
+        rule.onNodeWithContentDescription("Удалить выбранные письма").performClick()
+        rule.onNodeWithText("Удалить выбранные письма?").assertIsDisplayed()
+        rule.onNodeWithText("Отмена").performClick()
+        rule.onNodeWithText("Выбрано: 1").assertIsDisplayed()
         rule.onNodeWithContentDescription("Снять выделение").performClick()
         sameGeometry(first,geometry(0));sameGeometry(second,geometry(1))
         assertEquals(initialPosition,memory.position())
@@ -107,4 +143,29 @@ class InboxSelectionDeviceTest {
     @Test fun standardSelectionKeepsRowsAndScrollPosition()=checkSelection(MailStyle.STANDARD)
     @Test fun cozySelectionKeepsRowsAndScrollPosition()=checkSelection(MailStyle.COZY)
     @Test fun businessSelectionKeepsRowsAndScrollPosition()=checkSelection(MailStyle.BUSINESS)
+
+    @Test fun allSelectionShortcutsFitOnANarrowScreenWithAReadableCount() {
+        val actions=listOf(
+            SelectionAction("Выбрать все загруженные",Icons.Outlined.SelectAll){},
+            SelectionAction("Отметить прочитанными",Icons.Outlined.MarkEmailRead){},
+            SelectionAction("Отметить непрочитанными",Icons.Outlined.MarkEmailUnread){},
+            SelectionAction("В спам",Icons.Outlined.Report){}
+        )
+        rule.setContent {
+            MailTheme(MailStyle.COZY){Box(Modifier.width(320.dp).testTag("compact-selection")){
+                SelectionToolbar(MailStyle.COZY,1234,true,actions,onClear={},onDelete={})
+            }}
+        }
+        rule.onNodeWithText("Выбрано: 1234").assertIsDisplayed()
+        val container=rule.onNodeWithTag("compact-selection").fetchSemanticsNode().boundsInRoot
+        val labels=actions.map{it.label}+listOf("Снять выделение","Удалить выбранные письма","Действия с выбранными письмами")
+        val bounds=labels.map{label->rule.onNodeWithContentDescription(label).assertIsDisplayed().assertHasClickAction().fetchSemanticsNode().boundsInRoot}
+        bounds.forEach { rect->
+            assertTrue("Action clipped horizontally",rect.left>=container.left-1f && rect.right<=container.right+1f)
+            assertTrue("Action clipped vertically",rect.top>=container.top-1f && rect.bottom<=container.bottom+1f)
+        }
+        for(i in bounds.indices)for(j in i+1 until bounds.size)assertFalse("Action bounds overlap",bounds[i].overlaps(bounds[j]))
+        rule.onNodeWithContentDescription("Действия с выбранными письмами").performClick()
+        actions.forEach{rule.onNodeWithText(it.label).assertIsDisplayed()}
+    }
 }

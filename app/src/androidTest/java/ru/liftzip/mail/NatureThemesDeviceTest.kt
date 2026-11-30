@@ -49,6 +49,9 @@ class NatureThemesDeviceTest {
             rule.runOnIdle{assertEquals("nature-1",opened);opened=""}
             rule.onNodeWithTag("mail-row:nature-1").performTouchInput{longClick()}
             rule.onNodeWithContentDescription("Удалить выбранные письма").assertIsDisplayed()
+            listOf("Выбрать все загруженные","Отметить прочитанными","Отметить непрочитанными").forEach{
+                rule.onNodeWithContentDescription(it).assertIsDisplayed().assertHasClickAction()
+            }
             rule.onNodeWithContentDescription("Снять выделение").performClick()
             rule.onNodeWithContentDescription("Написать письмо").performClick()
         }
