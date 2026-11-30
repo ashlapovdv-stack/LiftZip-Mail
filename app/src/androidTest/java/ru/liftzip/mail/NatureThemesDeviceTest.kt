@@ -39,12 +39,12 @@ class NatureThemesDeviceTest {
         }
         rule.waitForIdle()
         val baseline=rule.onNodeWithTag("mail-row:nature-1").fetchSemanticsNode().boundsInRoot
-        for(selected in listOf(MailStyle.BUSINESS)+nature) {
+        for(selected in listOf(MailStyle.BUSINESS,MailStyle.COZY)+nature) {
             rule.runOnIdle{style.value=selected};rule.waitForIdle()
             val bounds=rule.onNodeWithTag("mail-row:nature-1").fetchSemanticsNode().boundsInRoot
             assertEquals("Appearance must not rescale rows",baseline.width,bounds.width,1f)
             assertEquals("Appearance must not rescale rows",baseline.height,bounds.height,1f)
-            saveDeviceScreenshot(rule,"style-${selected.key}")
+            if(selected!=MailStyle.COZY)saveDeviceScreenshot(rule,"style-${selected.key}")
             rule.onNodeWithTag("mail-row:nature-1").performClick()
             rule.runOnIdle{assertEquals("nature-1",opened);opened=""}
             rule.onNodeWithTag("mail-row:nature-1").performTouchInput{longClick()}
@@ -52,7 +52,7 @@ class NatureThemesDeviceTest {
             rule.onNodeWithContentDescription("Снять выделение").performClick()
             rule.onNodeWithContentDescription("Написать письмо").performClick()
         }
-        rule.runOnIdle{assertEquals(5,compose)}
+        rule.runOnIdle{assertEquals(6,compose)}
     }
 
     @Test fun natureThemesStayLightWithDarkSystemAndPreserveTextScale() {
