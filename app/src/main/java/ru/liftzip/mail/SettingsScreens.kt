@@ -1,9 +1,13 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package ru.liftzip.mail
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -64,10 +68,22 @@ import java.util.Locale
 }
 
 @Composable fun AppearanceSettingsScreen(s: UiState,onBack: ()->Unit,onAutoHide: (Boolean)->Unit,onStyle: (MailStyle)->Unit) {
+    val context=LocalContext.current
+    var contactAccess by remember{mutableStateOf(hasContactPhotoPermission(context))}
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){contactAccess=it}
+    LifecycleStartEffect(context) {
+        contactAccess=hasContactPhotoPermission(context)
+        onStopOrDispose { }
+    }
     SettingsPage("Внешний вид",onBack) {
         Text("Стиль приложения",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
         MailStyle.entries.forEach{style->StyleChoice(style,s.style==style){onStyle(style)}}
         HorizontalDivider(Modifier.padding(vertical=8.dp))
+        ListItem(headlineContent={Text("Фотографии отправителей")},supportingContent={Text(if(contactAccess)"Используются фотографии из контактов телефона." else "Разрешите доступ к контактам, чтобы видеть сохранённые фотографии рядом с письмами.")},modifier=Modifier.fillMaxWidth())
+        OutlinedButton(onClick={
+            if(contactAccess)context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+context.packageName)))
+            else permission.launch(Manifest.permission.READ_CONTACTS)
+        },modifier=Modifier.fillMaxWidth()){Text(if(contactAccess)"Управлять доступом" else "Разрешить доступ к контактам")}
         ListItem(headlineContent={Text("Скрывать панели при прокрутке")},supportingContent={Text(if(s.autoHidePanels)"При просмотре старых писем список занимает экран. Прокрутите обратно, чтобы вернуть кнопки." else "Верхняя панель, нижняя навигация и кнопка «Написать» всегда видны.")},
             trailingContent={Switch(checked=s.autoHidePanels,onCheckedChange=onAutoHide)},modifier=Modifier.fillMaxWidth())
     }
