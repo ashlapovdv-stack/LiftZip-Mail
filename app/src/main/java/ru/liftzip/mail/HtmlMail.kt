@@ -544,11 +544,15 @@ object HtmlMail {
         val (hasLeftInset,hasRightInset)=horizontalInsets(outerStyle)
         val leftInset=if(currentHtml==null || !hasLeftInset)"16px" else "0"
         val rightInset=if(currentHtml==null || !hasRightInset)"16px" else "0"
+        // Independently scrolling tables may exceed the available width. Preserve
+        // their intrinsic minimum word widths: emergency wrapping must not allow
+        // the table layout algorithm to size a cell to a single character.
         val adaptation=if(originalScale)"" else """
             p,div,span,a,td,th{overflow-wrap:anywhere;white-space:normal!important}
             pre,pre *{white-space:pre-wrap!important;overflow-wrap:anywhere}
             .mail-table-scroll{max-width:100%;overflow-x:auto}
             .mail-table-scroll>table{max-width:100%!important}
+            .mail-table-scroll table *{overflow-wrap:break-word}
         """.trimIndent()
         val imageSizing=if(originalScale)""else "img{max-width:100%!important;height:auto}"
         val wrapping=if(originalScale)"normal"else "anywhere"
