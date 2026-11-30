@@ -14,16 +14,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal data class SelectionAction(val label: String,val icon: ImageVector,val onClick: ()->Unit)
+
+// Reserve the title, close, delete and overflow before placing the other actions.
+internal fun selectionActionsFitInline(width: Dp,actionCount: Int,fontScale: Float)=
+    width>=48.dp*(actionCount+3)+(168f*fontScale).dp
 
 @Composable internal fun SelectionToolbar(style: MailStyle,count: Int,enabled: Boolean,actions: List<SelectionAction>,onClear: ()->Unit,onDelete: ()->Unit) {
     var menu by remember{mutableStateOf(false)}
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val fontScale=LocalDensity.current.fontScale
-        // Leave room for the count, close, delete and overflow, with full-size touch targets.
-        val inline=maxWidth>=48.dp*(actions.size+3)+(168f*fontScale).dp
+        val inline=selectionActionsFitInline(maxWidth,actions.size,fontScale)
         val compactTitle=maxWidth<144.dp+(144f*fontScale).dp
         val shortcuts: @Composable ()->Unit = {
             actions.forEach{action->

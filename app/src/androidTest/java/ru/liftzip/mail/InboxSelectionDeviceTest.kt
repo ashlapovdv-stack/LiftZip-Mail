@@ -75,8 +75,10 @@ class InboxSelectionDeviceTest {
         sameGeometry(first,geometry(0));sameGeometry(second,geometry(1))
         val labels=listOf("Выбрать все загруженные","Отметить прочитанными","Отметить непрочитанными")
         labels.forEach{rule.onNodeWithContentDescription(it).assertIsDisplayed().assertHasClickAction()}
+        if(style==MailStyle.STANDARD)rule.onNodeWithText("Поиск писем").assertDoesNotExist()
         saveDeviceScreenshot(rule,"selection-${style.key}-active")
         rule.onNodeWithContentDescription("Снять выделение").performClick()
+        rule.onNodeWithText("Поиск писем").assertIsDisplayed()
         sameGeometry(first,geometry(0));sameGeometry(second,geometry(1))
         assertEquals(initialPosition,memory.position())
 

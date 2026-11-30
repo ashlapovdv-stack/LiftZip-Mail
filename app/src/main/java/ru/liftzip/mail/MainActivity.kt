@@ -26,6 +26,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clipToBounds
@@ -71,6 +72,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -706,18 +708,27 @@ private val Paper=Color(0xFFF8F9F6)
                 else TopAppBar(windowInsets=WindowInsets(0,0,0,0),title={Column{Text(viewedFolders.firstOrNull()?.takeIf{serverPath!=null}?.title?:folder.label,fontWeight=FontWeight.Bold);Text((current?.name?:"Все ящики")+if(current?.enabled==false)" · выключен" else "",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}},
                     navigationIcon={IconButton(onClick={scope.launch{drawer.open()}}){Icon(Icons.Outlined.Menu,"Выбрать ящик")}})
                 Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
-                Box(Modifier.fillMaxWidth().height(2.dp)) {
-                    if(s.busy || refreshing || s.searching && query.isNotBlank())LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).semantics{contentDescription="Обновление почты"})
-                }
-                if(!s.notificationAccess.canPost)TextButton(onClick=onDelivery,modifier=Modifier.fillMaxWidth()){Icon(Icons.Outlined.NotificationsOff,null);Spacer(Modifier.width(8.dp));Text("Уведомления выключены · настроить")}
-                OutlinedTextField(value=query,onValueChange={query=it},enabled=!s.startupInbox,placeholder={Text("Поиск писем")},leadingIcon={Icon(Icons.Outlined.Search,null)},trailingIcon={if(query.isNotEmpty())IconButton(onClick={query=""}){Icon(Icons.Outlined.Close,"Очистить поиск")}},
-                    singleLine=true,shape=RoundedCornerShape(if(style==MailStyle.STANDARD)18.dp else 32.dp),
-                    colors=if(style==MailStyle.STANDARD)OutlinedTextFieldDefaults.colors()else OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor=MaterialTheme.colorScheme.surfaceContainer,unfocusedContainerColor=MaterialTheme.colorScheme.surfaceContainer,
-                        focusedBorderColor=Color.Transparent,unfocusedBorderColor=Color.Transparent),
-                    modifier=Modifier.fillMaxWidth().padding(horizontal=if(style==MailStyle.STANDARD)18.dp else 14.dp,vertical=4.dp).heightIn(min=52.dp))
-                if(s.notificationAccess.backgroundRestricted || s.notificationAccess.dataRestricted || s.notificationAccess.standbyRestricted || s.poll.backgroundMinutes==0)
-                    TextButton(onClick=onDelivery,modifier=Modifier.fillMaxWidth()){Text("Фоновая проверка ограничена · настроить")}
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        // Preserve the header's measured space when the compact
+                        // selection strip occupies part of the filter controls.
+                        val covered=selectionMode && !selectionActionsFitInline(maxWidth,selectionActions.size,density.fontScale) &&
+                            (style==MailStyle.STANDARD || maxWidth<48.dp*selectionActions.size+16.dp)
+                        val visibility=if(covered)Modifier.alpha(0f).clearAndSetSemantics{} else Modifier
+                        Column(Modifier.fillMaxWidth().then(visibility)) {
+                            Box(Modifier.fillMaxWidth().height(2.dp)) {
+                                if(s.busy || refreshing || s.searching && query.isNotBlank())LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).semantics{contentDescription="Обновление почты"})
+                            }
+                            if(!s.notificationAccess.canPost)TextButton(onClick=onDelivery,enabled=!covered,modifier=Modifier.fillMaxWidth()){Icon(Icons.Outlined.NotificationsOff,null);Spacer(Modifier.width(8.dp));Text("Уведомления выключены · настроить")}
+                            OutlinedTextField(value=query,onValueChange={query=it},enabled=!s.startupInbox && !covered,placeholder={Text("Поиск писем")},leadingIcon={Icon(Icons.Outlined.Search,null)},trailingIcon={if(query.isNotEmpty())IconButton(onClick={query=""},enabled=!covered){Icon(Icons.Outlined.Close,"Очистить поиск")}},
+                                singleLine=true,shape=RoundedCornerShape(if(style==MailStyle.STANDARD)18.dp else 32.dp),
+                                colors=if(style==MailStyle.STANDARD)OutlinedTextFieldDefaults.colors()else OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor=MaterialTheme.colorScheme.surfaceContainer,unfocusedContainerColor=MaterialTheme.colorScheme.surfaceContainer,
+                                    focusedBorderColor=Color.Transparent,unfocusedBorderColor=Color.Transparent),
+                                modifier=Modifier.fillMaxWidth().padding(horizontal=if(style==MailStyle.STANDARD)18.dp else 14.dp,vertical=4.dp).heightIn(min=52.dp))
+                            if(s.notificationAccess.backgroundRestricted || s.notificationAccess.dataRestricted || s.notificationAccess.standbyRestricted || s.poll.backgroundMinutes==0)
+                                TextButton(onClick=onDelivery,enabled=!covered,modifier=Modifier.fillMaxWidth()){Text("Фоновая проверка ограничена · настроить")}
+                        }
+                    }
                 Row(Modifier.fillMaxWidth().padding(horizontal=22.dp,vertical=2.dp),verticalAlignment=Alignment.CenterVertically) {
                     Text(if(query.isNotBlank())"Поиск среди загруженных писем" else "${visible.size} писем · $visibleUnread непрочитанных",
                         style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
