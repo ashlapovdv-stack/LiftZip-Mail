@@ -56,14 +56,56 @@ class NotificationPreviewTest {
     @Test fun theFirstPlainExcerptIsReadableBeforeFullContentArrives() {
         val text="*____________________________*\n*Деталь готова*\n*www.example.com ( https://example.com/ )*"
         val mime=MimeMessage(session).apply{setText(text,"UTF-8");saveChanges()}
-        assertEquals("Деталь готова\nwww.example.com",NotificationPreview.read(mime))
+        assertEquals("Деталь готова www.example.com",NotificationPreview.read(mime))
     }
     @Test fun anHtmlOnlyExcerptShowsTheLinkLabelOnce() {
         val mime=MimeMessage(session).apply{
             setContent("<p>Деталь готова</p><p><a href='https://example.com/products'>Каталог</a></p>","text/html; charset=UTF-8")
             saveChanges()
         }
-        assertEquals("Деталь готова\nКаталог",NotificationPreview.read(mime))
+        assertEquals("Деталь готова Каталог",NotificationPreview.read(mime))
+    }
+
+    @Test fun mixedMimeWithAnOrderTableKeepsTheSameCompactTextAcrossBothLoadingStages() {
+        val intro="Уточните стоимость и срок поставки."
+        val cells=listOf(listOf("№","Позиция","Количество","Ед."),listOf("1","Деталь A-17","2","шт."),
+            listOf("2","Модуль B-24","3","шт."),listOf("3","Датчик C-56","1","шт."))
+        val plain=intro+"\n\n"+cells.joinToString("\n"){it.joinToString(" ")}
+        val rows=cells.joinToString(""){row->"<tr>"+row.joinToString(""){cell->"<td><span>$cell</span></td>"}+"</tr>"}
+        val html="<div>$intro</div><table width='452'><tbody>$rows</tbody></table>"
+        val mime=MimeMessage(session).apply {
+            setContent(MimeMultipart("mixed").apply {
+                addBodyPart(MimeBodyPart().apply{setContent(MimeMultipart("alternative").apply {
+                    addBodyPart(MimeBodyPart().apply{setText(plain,"UTF-8")})
+                    addBodyPart(MimeBodyPart().apply{setContent(html,"text/html; charset=UTF-8")})
+                })})
+                addBodyPart(MimeBodyPart().apply{setText("Attachment data");fileName="order.txt"})
+            })
+            saveChanges()
+        }
+        val expected=intro+" № Позиция Количество Ед. 1 Деталь A-17 2 шт. 2 Модуль B-24 3 шт. 3 Датчик C-56 1 шт."
+        val decoded=MimeReader().read(mime)
+        val initial=mail(12).copy(notificationPreview=NotificationPreview.read(mime))
+        val complete=initial.copy(contentCached=true,body=decoded.text,htmlBody=decoded.html,attachments=decoded.attachments)
+        assertEquals(expected,NotificationRules.body(complete))
+        assertEquals(expected,NotificationRules.body(initial))
+        assertTrue(decoded.html.contains("<table"))
+        assertTrue(decoded.text.contains("\n"))
+        assertEquals("order.txt",decoded.attachments.single().name)
+    }
+
+    @Test fun htmlOnlyNestedTablesAndBlocksKeepTheirWordsInReadingOrder() {
+        val source="""<html><head><style>p{color:red}</style></head><body>
+            <div>Начало&nbsp;письма</div><table role='presentation'><tr><td><div>Каталог<br>товаров</div>
+            <table><tr><th>Код</th><th>Количество</th></tr><tr><td><p>ABC_123</p></td><td>4</td></tr></table>
+            </td><td><a href='https://example.com/catalog'>Ссылка</a></td></tr></table>
+            <div style='display:none'>Hidden text</div><script>Hidden script</script>
+            <p>Итого&#8239;4 шт.</p><img src='cid:photo@example.com'></body></html>""".trimIndent()
+        val mime=MimeMessage(session).apply{setContent(source,"text/html; charset=UTF-8");saveChanges()}
+        val decoded=MimeReader().read(mime)
+        val expected="Начало письма Каталог товаров Код Количество ABC_123 4 Ссылка Итого 4 шт."
+        assertEquals(expected,NotificationPreview.read(mime))
+        assertEquals(expected,NotificationRules.body(mail(13).copy(contentCached=true,body=decoded.text,htmlBody=decoded.html)))
     }
 
     @Test fun aLargeMimePartReadsOnlyTheBoundedPrefix() {

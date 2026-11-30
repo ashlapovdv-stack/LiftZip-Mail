@@ -116,14 +116,14 @@ class NotificationRulesTest {
     }
     @Test fun plainNotificationRemovesPresentationMarkupWithoutDiscardingRealText() {
         val source="*____________________________*\n*Деталь готова\nк отправке*\n*www.example.com ( https://example.com/ )*\n570*13.2=7600\n* пункт\nwww.example.com (https://example.com/other)"
-        val expected="Деталь готова\nк отправке\nwww.example.com\n570*13.2=7600\n* пункт\nwww.example.com (https://example.com/other)"
+        val expected="Деталь готова к отправке www.example.com 570*13.2=7600 * пункт www.example.com (https://example.com/other)"
         assertEquals(expected,NotificationRules.body(mail(1).copy(body=source)))
         assertEquals(expected,NotificationRules.body(mail(1).copy(contentCached=false,notificationPreview=source)))
     }
     @Test fun cachedHtmlUsesTheVisibleTextInsteadOfPlainAlternativeLinkAnnotations() {
         val message=mail(1).copy(body="*Деталь готова*\nКаталог (https://example.com/products)\n570*13.2=7600",
             htmlBody="<p><strong>Деталь готова</strong></p><p><a href='https://example.com/products'>Каталог</a></p><p>570*13.2=7600</p>")
-        assertEquals("Деталь готова\nКаталог\n570*13.2=7600",NotificationRules.body(message))
+        assertEquals("Деталь готова Каталог 570*13.2=7600",NotificationRules.body(message))
         val reply=message.copy(body="Новый ответ\n\n> Старое письмо",htmlBody="<p>Новый ответ</p><blockquote><p>Старое письмо</p></blockquote>")
         assertEquals("Новый ответ",NotificationRules.body(reply))
     }
@@ -163,7 +163,21 @@ class NotificationRulesTest {
     @Test fun anEmptyMessageWithAttachmentsHasAMeaningfulLabel() {
         assertEquals("Письмо содержит вложения",NotificationRules.body(mail(1).copy(body="",attachments=listOf(Attachment("0","a.pdf","application/pdf",1)))))
     }
-    @Test fun expandedTextKeepsParagraphsWithoutRepeatedWhitespace() {
-        assertEquals("one\n\ntwo three",NotificationRules.body(mail(1).copy(body="one\n\n\n two\t three")))
+    @Test fun expandedTextUsesTheAvailableWidthInsteadOfSourceLineBreaks() {
+        val source="one\r\n\n\n two\t three\u00a0four\u202ffive\u2007six"
+        assertEquals("one two three four five six",NotificationRules.body(mail(1).copy(body=source)))
+        assertEquals("one two three four five six",NotificationRules.body(mail(1).copy(contentCached=false,notificationPreview=source)))
+    }
+    @Test fun oldCachedExcerptsAreCompactedWithoutRemovingProductCodesOrArithmetic() {
+        val source="*__________________*  Деталь\nA_B-123\n************  4*12=48\n№\nКоличество\n4"
+        assertEquals("Деталь A_B-123 4*12=48 № Количество 4",NotificationRules.body(mail(1).copy(contentCached=false,notificationPreview=source)))
+    }
+    @Test fun quoteBoundariesAreRecognizedBeforeLayoutWhitespaceIsCollapsed() {
+        val current="Ответ готов.\n\nОтправим завтра."
+        val plain="$current\n\nOn Wed, 28 Oct 2026, Person wrote:\n> Old text"
+        val html="<p>Ответ готов.</p><div>Отправим завтра.</div><div>On Wed, 28 Oct 2026, Person wrote:</div><blockquote>Old text</blockquote>"
+        assertEquals("Ответ готов. Отправим завтра.",NotificationRules.body(mail(1).copy(body=plain,htmlBody=html)))
+        assertEquals("Ответ готов. Отправим завтра.",NotificationRules.body(mail(1).copy(body=plain)))
+        assertEquals("Ответ готов. Отправим завтра.",NotificationText.html(html))
     }
 }
