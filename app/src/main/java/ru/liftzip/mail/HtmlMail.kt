@@ -225,6 +225,18 @@ object HtmlMail {
     private data class AttributionNodes(val nodes: List<Node>) {
         val html get()=nodes.joinToString(""){it.outerHtml()}
         val singleElement get()=nodes.filterNot{it is TextNode && it.text().isBlank()}.singleOrNull() as? Element
+
+        fun matches(plain: String?): Boolean {
+            if (plain.isNullOrBlank()) return false
+            val source = html
+            val expected = normalizedAttribution(plain)
+            if (expected == normalizedAttribution(historyText(source)) || expected == normalizedAttribution(text(source))) return true
+            if ('(' !in plain) return false
+            val header = Jsoup.parseBodyFragment(source).body()
+            if (header.selectFirst("a[href]") == null) return false
+            return QuoteStructure.matches(QuoteStructure.plain(plain, ::attributionHeader),
+                QuoteStructure.html(header, ::attributionHeader, QuoteStructure::boundary))
+        }
     }
     private fun precedingAttribution(boundary: Element): AttributionNodes? {
         var node=boundary.previousSibling();var separators=0
@@ -361,9 +373,7 @@ object HtmlMail {
                         parent.textNodes().any{it.text().isNotBlank()})break
                     val wrappedHeader=precedingAttribution(parent)
                     if(wrappedHeader!=null && attributionHeader(historyText(wrappedHeader.html))) {
-                        val expected=normalizedAttribution(units.first().attribution.orEmpty())
-                        if(expected!=normalizedAttribution(historyText(wrappedHeader.html)) &&
-                            expected!=normalizedAttribution(text(wrappedHeader.html)))break
+                        if(!wrappedHeader.matches(units.first().attribution))break
                         attribution=wrappedHeader
                         historyBoundary=parent
                         break
@@ -379,14 +389,12 @@ object HtmlMail {
                 if(contentOutside(doc.body(),start,before=true))continue
             }
             val bodies=setOf(normalizedHistoryText(visibleBody),normalizedHistoryText(text(boundary.outerHtml())))
-            val attributed=attribution?.let{setOf(normalizedAttribution(historyText(it.html)),normalizedAttribution(text(it.html)))}
-            fun attributionMatches(message: QuotedMessage): Boolean {
-                val element=attribution?:return true
-                return normalizedAttribution(message.attribution.orEmpty()) in attributed.orEmpty() ||
-                    element.singleElement?.let{senderLinkAttribution(it,message)}==true
-            }
+            val attributionMatches = attribution?.let { nodes ->
+                nodes.matches(units.first().attribution) ||
+                    nodes.singleElement?.let { senderLinkAttribution(it, units.first()) } == true
+            } ?: true
             val single=units.singleOrNull()?.let{message->normalizedHistoryText(message.body) in bodies &&
-                attributionMatches(message)}==true
+                attributionMatches}==true
             val chain=normalizedHistoryText(units.joinToString("\n"){message->
                 listOfNotNull(message.attribution,message.body).joinToString("\n")})
             val chainWithoutFirstHeader=normalizedHistoryText(units.mapIndexed{index,message->
@@ -396,14 +404,14 @@ object HtmlMail {
             // The parser also retains its complete history body for corroboration.
             val originalBody=conversation.quotedBody?.let(::normalizedHistoryText)
             val originalWithHeader=conversation.quotedBody?.let{normalizedHistoryText(listOfNotNull(units.first().attribution,it).joinToString("\n"))}
-            val completeChain=bodies.any{it.isNotEmpty() && (it==chain || it==chainWithoutFirstHeader || it==originalBody || it==originalWithHeader)} && attributionMatches(units.first())
+            val completeChain=bodies.any{it.isNotEmpty() && (it==chain || it==chainWithoutFirstHeader || it==originalBody || it==originalWithHeader)} && attributionMatches
             // Plain > prefixes and nested HTML citations must agree in characters
             // and depth. Space differences need an actual inline markup boundary.
             val structured=conversation.quotedBody?.let{plain->
                 val expected=QuoteStructure.plain(plain,::attributionHeader)
                 expected.isNotEmpty() && QuoteStructure.matches(expected,
                     QuoteStructure.html(boundary,::attributionHeader,QuoteStructure::boundary))
-            }==true && attributionMatches(units.first())
+            }==true && attributionMatches
             // Some providers flatten nested HTML citations and use *emphasis* in the
             // independent plain alternative. Accept only the complete matching text,
             // with a recognized outer provider boundary and matching attribution.
@@ -412,7 +420,7 @@ object HtmlMail {
                 val emphasis=Regex("(?<![\\p{L}\\p{N}])([*_]{1,2})(\\S(?:.*?\\S)?)\\1(?![\\p{L}\\p{N}])")
                 return normalizedHistoryText(emphasis.replace(lines){it.groupValues[2]})
             }
-            val flattenedProvider=provider && attribution!=null && attributionMatches(units.first()) &&
+            val flattenedProvider=provider && attribution!=null && attributionMatches &&
                 conversation.quotedBody?.let{plain->
                     val runs=QuoteStructure.plain(plain,::attributionHeader)
                     runs.isNotEmpty() && runs.all{it.depth==0} &&
@@ -420,7 +428,7 @@ object HtmlMail {
                 }==true
             val nestedBlocks by lazy { boundary.select("blockquote").filter { it !== boundary } }
             val presentation=!single && !completeChain && !structured && !flattenedProvider &&
-                attribution!=null && attributionMatches(units.first()) &&
+                attribution!=null && attributionMatches &&
                 conversation.quotedBody?.let{plain->
                     QuotePresentation.matches(plain,boundary,::attributionHeader,QuoteStructure::boundary) ||
                         // A plain alternative may mark only the outer email and print every
@@ -436,7 +444,7 @@ object HtmlMail {
             // current segment independently. Never flatten the entire outer chain.
             val nestedProvider=!single && !completeChain && !structured && !flattenedProvider && !presentation &&
                 nesting<12 && units.size>1 && provider &&
-                attribution!=null && attributionMatches(units.first()) &&
+                attribution!=null && attributionMatches &&
                 conversation.quotedBody?.let{plain->
                     val nestedConversation=ConversationText.parse(plain)
                     if(nestedConversation.current.isBlank() || nestedConversation.messages.isEmpty())false
@@ -449,7 +457,7 @@ object HtmlMail {
             // A plain alternative represents a quoted inline photo with empty quote lines.
             // Require the same attribution and a resolvable image in the HTML boundary.
             val imageOnly=bodies.all{it.isEmpty()} && attribution!=null && units.singleOrNull()?.let{message->
-                message.body.isBlank() && attributionMatches(message) &&
+                message.body.isBlank() && attributionMatches &&
                     inlineImages(Jsoup.parseBodyFragment(cleanSource(boundary.outerHtml())).body(),attachments).isNotEmpty()
             }==true
             val matchingText=bodies.any{it.isNotEmpty()} &&

@@ -43,6 +43,49 @@ class QuoteLinkTargetTest {
         }
     }
 
+    @Test fun webReferencesAreCheckedAgainstTheEntireTargetOfTheirOwnAnchor() {
+        val path = "/library/section_(a)/v%2F2?lang=en&part=2#details"
+        val authority = "docs.example.org:8443"
+        for (scheme in listOf("http", "https")) {
+            val target = "$scheme://$authority$path"
+            val html = "<p><a href='${ComposeContent.escaped(target)}'><b>Handbook</b></a>.</p>"
+            for (ref in listOf(target, "//$authority$path", path)) {
+                val result = analyze("Handbook (\n$ref\n).", html)
+                assertTrue("$scheme $ref: ${result.reason}", result.separateHistory)
+                assertEquals(target, Jsoup.parse(result.quotedHtml).selectFirst("a")!!.attr("href"))
+            }
+            for (wrong in listOf(path.replace("section", "Section"), path.replace("%2F", "/"),
+                path.replace("part=2", "part=3"), path.substringBefore('#'), "//other.example.org:8443$path",
+                "//$authority/wrong", "/v%2F2?lang=en&part=2#details", "section_(a)/v%2F2", "?part=2", "#details")) {
+                assertFalse(wrong, analyze("Handbook ($wrong).", html).separateHistory)
+            }
+            val withLiteral = "<a href='$target'>Handbook</a> ($path)"
+            assertFalse(analyze("Handbook", withLiteral).separateHistory)
+            assertTrue(analyze("Handbook ($path) ($path)", withLiteral).separateHistory)
+        }
+        for (target in listOf("mailto:entry@example.org", "mailto://contacts.example/entry")) {
+            assertFalse(analyze("Handbook (/entry)", "<a href='$target'>Handbook</a>").separateHistory)
+        }
+    }
+
+    @Test fun theOuterSenderLineUsesTheSameLinkEvidenceAsNestedHistory() {
+        val address = "editor@example.com"
+        val path = "/people/card?address=$address"
+        val linkedHeader = ComposeContent.escaped(header).replace(address, "<a href='https://inbox.example$path'>$address</a>")
+        val printedHeader = header.replace(address, "$address ( $path )")
+        for (wrapped in listOf(false, true)) {
+            val quote = if (wrapped) "<section><blockquote>Earlier note</blockquote></section>" else "<blockquote>Earlier note</blockquote>"
+            val html = HtmlMail.cleanSource("<p>Reply</p><p>Another paragraph</p><div>$linkedHeader</div>$quote")
+            val plain = "Reply\n\nAnother paragraph\n\n$printedHeader\n> Earlier note"
+            val result = HtmlMail.analyzeHistory(html, ConversationText.parse(plain))
+            assertTrue("wrapped=$wrapped: ${result.reason}", result.separateHistory)
+            assertEquals("Reply Another paragraph", Jsoup.parse(result.currentHtml).text())
+            assertEquals("https://inbox.example$path", Jsoup.parse(result.quotedHtml).selectFirst("a")!!.attr("href"))
+            assertFalse(HtmlMail.analyzeHistory(html, ConversationText.parse(plain.replace(path, "/people/card?address=other@example.com"))).separateHistory)
+            assertFalse(HtmlMail.analyzeHistory(html, ConversationText.parse(plain.replace("Editor <", "Reviewer <"))).separateHistory)
+        }
+    }
+
     @Test fun anExistingTargetOnAnotherLinkOrAnotherLevelCannotConfirmAnAnnotation() {
         val a = "https://example.com/a"
         val b = "https://example.com/b"
