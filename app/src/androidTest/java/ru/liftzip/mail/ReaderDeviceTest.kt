@@ -603,7 +603,9 @@ class ReaderDeviceTest {
         assertEquals(1,matches(citation,"Второй ответ"))
         assertEquals(1,matches(citation,"Первый ответ"))
         assertEquals(1,matches(view,"Первый ответ"));assertEquals(1,matches(view,"Текущий ответ"))
-        changeHistory(view,toggle,false)
+        // WebView's find-in-page just moved accessibility focus into the quoted text.
+        // Close using the visible button, as a reader would after reading the history.
+        changeHistory(view,toggle,false,::tapPaintedHistoryCapsule)
         assertEquals(0,matches(view,"Первый ответ"))
         assertEquals(1,matches(view,"Текущий ответ"))
     }

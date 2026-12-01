@@ -131,17 +131,20 @@ jobs:
           df -h /home/runner
       - name: Enable emulator acceleration
         run: sudo chmod 666 /dev/kvm
+      - name: Build instrumentation APKs before booting the emulator
+        run: bash ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Test actual Compose gestures on Android 15
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
-          target: google_apis
+          # The Pixel Launcher ANR dialog on the Google image can take focus
+          # from the entire suite. The signed upgrade and gesture jobs still use it.
+          target: default
           arch: x86_64
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -no-metrics
           script: |
-            bash ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
             adb install -r upgrade-baseline/app-debug.apk
             adb shell am start -W -n ru.liftzip.mail/.MainActivity
             adb shell run-as ru.liftzip.mail mkdir -p files
