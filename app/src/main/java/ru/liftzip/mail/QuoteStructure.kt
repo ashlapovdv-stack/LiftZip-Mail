@@ -9,7 +9,9 @@ import org.jsoup.select.NodeVisitor
 
 /** Exact content/depth evidence for MIME alternatives: > markers and blockquotes encode the same structure. */
 internal object QuoteStructure {
-    data class Run(val depth: Int,val text: String)
+    /** Inline boundary positions count non-whitespace characters, so presentation
+     * normalization can change spaces without changing the evidence. */
+    data class Run(val depth: Int,val text: String,val inlineBoundaries: Set<Int> = emptySet())
     private val blocks=setOf("br","p","div","tr","li","blockquote","h1","h2","h3","h4","h5","h6","hr")
     const val PROVIDER_SELECTOR=".gmail_quote,.yahoo_quoted,.protonmail_quote"
     fun providerBoundary(element: Element)=element.hasClass("gmail_quote") ||
@@ -48,34 +50,72 @@ internal object QuoteStructure {
             enclosedAttribution(parent)===element && groupedBody(parent)?.let(isQuote)!=true)return -1
         return if(element!==root && isQuote(element) && groupedBody(element)?.let(isQuote)!=true)1 else 0
     }
+    private fun comparisonSpace(char: Char)=char.isWhitespace() || char=='\u200B' || char=='\uFEFF'
+    private fun contentLength(text: String)=text.count{!comparisonSpace(it) && it!='\uFFFC'}
+
+    private class RunBuffer(val depth: Int) {
+        val text=StringBuilder()
+        val inlineBoundaries=mutableSetOf<Int>()
+        var characters=0
+    }
+
     private class Runs(private val header: (String)->Boolean,private val normalizeHeader: (String)->String) {
-        val values=mutableListOf<Run>()
-        fun line(source: String,structuralDepth: Int) {
+        private val buffers=mutableListOf<RunBuffer>()
+        fun line(source: String,structuralDepth: Int,boundaries: Set<Int> = emptySet()) {
             var text=source.trim();var depth=structuralDepth
             while(text.startsWith('>')){depth++;text=text.drop(1).trimStart()}
             text=text.replace('\u00a0',' ').replace("\uFFFC","").replace(Regex("[\\s\\u200B\\uFEFF]+")," ").trim()
             if(text.isEmpty())return
             if(header(text))text=normalizeHeader(text.replace(Regex("\\s+:$"),":"))
-            val previous=values.lastOrNull()
-            if(previous?.depth==depth)values[values.lastIndex]=previous.copy(text=previous.text+" "+text)
-            else values+=Run(depth,text)
+            val buffer=buffers.lastOrNull()?.takeIf{it.depth==depth}?:RunBuffer(depth).also{buffers.add(it)}
+            val characters=contentLength(text)
+            val removedPrefixes=depth-structuralDepth
+            boundaries.forEach{position->
+                val relative=position-removedPrefixes
+                if(relative in 1 until characters)buffer.inlineBoundaries.add(buffer.characters+relative)
+            }
+            if(buffer.text.isNotEmpty())buffer.text.append(' ')
+            buffer.text.append(text)
+            buffer.characters+=characters
         }
+        fun result()=buffers.map{Run(it.depth,it.text.toString(),it.inlineBoundaries.toSet())}
     }
     fun plain(source: String,header: (String)->Boolean,normalizeHeader: (String)->String={it}): List<Run> {
         val runs=Runs(header,normalizeHeader)
         source.lineSequence().forEach{runs.line(it,0)}
-        return runs.values
+        return runs.result()
     }
-    fun html(source: Element,header: (String)->Boolean,isQuote: (Element)->Boolean,linkTargets: Boolean=false,normalizeHeader: (String)->String={it}): List<Run> {
+    fun html(source: Element,header: (String)->Boolean,isQuote: (Element)->Boolean,linkTargets: Boolean=false,
+        normalizeHeader: (String)->String={it}): List<Run> {
         val root=source.clone()
         root.select("head,style,script,noscript,[hidden]").remove()
         root.select("[style]").filter{it.attr("style").contains(Regex("(?i)(display\\s*:\\s*none|visibility\\s*:\\s*hidden)"))}.forEach{it.remove()}
         if(linkTargets)root.select("a[href]").forEach{a->HtmlMail.link(a.attr("href"))?.let{url->if(a.text().trim()!=url)a.appendText(" ($url)")}}
         val runs=Runs(header,normalizeHeader);val line=StringBuilder();var depth=0
-        fun flush(){runs.line(line.toString(),depth);line.setLength(0)}
+        val inlineBoundaries=mutableSetOf<Int>()
+        var lineCharacters=0
+        var previousTextParent: Node?=null
+        fun append(node: TextNode) {
+            val fragment=node.text()
+            val characters=contentLength(fragment)
+            if(characters>0) {
+                val parent=node.parentNode()
+                if(lineCharacters>0 && parent!==previousTextParent)inlineBoundaries.add(lineCharacters)
+                lineCharacters+=characters
+                previousTextParent=parent
+            }
+            line.append(fragment)
+        }
+        fun flush() {
+            runs.line(line.toString(),depth,inlineBoundaries)
+            line.setLength(0)
+            inlineBoundaries.clear()
+            lineCharacters=0
+            previousTextParent=null
+        }
         NodeTraversor.traverse(object: NodeVisitor {
             override fun head(node: Node,level: Int) {
-                if(node is TextNode)line.append(node.text())
+                if(node is TextNode)append(node)
                 if(node is Element) {
                     val change=depthChange(node,root,isQuote)
                     if(change!=0){flush();depth+=change}
@@ -91,6 +131,33 @@ internal object QuoteStructure {
             }
         },root)
         flush()
-        return runs.values
+        return runs.result()
+    }
+
+    /** A text converter may insert or omit a space between adjacent inline nodes.
+     * Every other character, whitespace position, and quotation depth must agree. */
+    fun matchesWithInlineSpacing(expected: List<Run>,actual: List<Run>): Boolean =
+        expected.size==actual.size && expected.indices.all{index->
+            val plain=expected[index];val html=actual[index]
+            plain.depth==html.depth && sameText(plain.text,html.text,html.inlineBoundaries)
+        }
+
+    private fun sameText(plain: String,html: String,boundaries: Set<Int>): Boolean {
+        if(plain==html)return true
+        var plainIndex=0
+        var htmlIndex=0
+        var characters=0
+        while(true) {
+            val plainStart=plainIndex
+            val htmlStart=htmlIndex
+            while(plainIndex<plain.length && comparisonSpace(plain[plainIndex]))plainIndex++
+            while(htmlIndex<html.length && comparisonSpace(html[htmlIndex]))htmlIndex++
+            if((plainIndex>plainStart)!=(htmlIndex>htmlStart) && characters !in boundaries)return false
+            if(plainIndex==plain.length || htmlIndex==html.length)return plainIndex==plain.length && htmlIndex==html.length
+            if(plain[plainIndex]!=html[htmlIndex])return false
+            plainIndex++
+            htmlIndex++
+            characters++
+        }
     }
 }

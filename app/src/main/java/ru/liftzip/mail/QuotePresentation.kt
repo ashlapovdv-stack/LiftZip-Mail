@@ -116,7 +116,9 @@ internal object QuotePresentation {
         return listOf(false,true).any{includeAlt->
             val html=root.clone()
             if(includeAlt)html.select("img[alt]").forEach{img->img.replaceWith(TextNode(" "+img.attr("alt")+" "))}
-            QuoteStructure.html(html,header,isQuote,normalizeHeader=::headerText).map{it.copy(text=text(it.text))}==expected
+            val actual=QuoteStructure.html(html,header,isQuote,normalizeHeader=::headerText)
+                .map{it.copy(text=text(it.text))}
+            QuoteStructure.matchesWithInlineSpacing(expected,actual)
         }
     }
 }

@@ -369,12 +369,13 @@ object HtmlMail {
             val originalBody=conversation.quotedBody?.let(::normalizedHistoryText)
             val originalWithHeader=conversation.quotedBody?.let{normalizedHistoryText(listOfNotNull(units.first().attribution,it).joinToString("\n"))}
             val completeChain=bodies.any{it.isNotEmpty() && (it==chain || it==chainWithoutFirstHeader || it==originalBody || it==originalWithHeader)} && attributionMatches(units.first())
-            // Plain > prefixes and nested HTML citation elements must agree in both
-            // text and depth. This is structural evidence, not a fuzzy text match.
+            // Plain > prefixes and nested HTML citations must agree in characters
+            // and depth. Space differences need an actual inline markup boundary.
             val structured=conversation.quotedBody?.let{plain->
                 val expected=QuoteStructure.plain(plain,::attributionHeader)
                 expected.isNotEmpty() && listOf(false,true).any{targets->
-                    QuoteStructure.html(boundary,::attributionHeader,QuoteStructure::boundary,targets)==expected
+                    QuoteStructure.matchesWithInlineSpacing(expected,
+                        QuoteStructure.html(boundary,::attributionHeader,QuoteStructure::boundary,targets))
                 }
             }==true && attributionMatches(units.first())
             // Some providers flatten nested HTML citations and use *emphasis* in the

@@ -76,6 +76,14 @@ class QuotePresentationTest {
         }
         assertFalse(analyze("Номер AB 12 【目录】 $url","<p>Номер AB12 【目录】<a href='$url'>$url</a></p>").separateHistory)
     }
+    @Test fun aProviderCitationWithoutAnAttributionUsesTheSameInlineBoundaryEvidence() {
+        val url="https://example.com/catalog"
+        val plain="Ответ\n\n> 【目录】 $url"
+        val quote="【目录】<a href='$url'>$url</a>"
+        val history=ConversationText.parse(plain)
+        assertTrue(HtmlMail.analyzeHistory("<p>Ответ</p><blockquote class='gmail_quote'>$quote</blockquote>",history).separateHistory)
+        assertFalse(HtmlMail.analyzeHistory("<p>Ответ</p><blockquote>$quote</blockquote>",history).separateHistory)
+    }
     private val firstHeader="On Mon, 9 Nov 2026, Original <original@example.com> wrote:"
     private val secondHeader="On Tue, 10 Nov 2026, Reply <reply@example.com> wrote:"
     private val originalPlain="*Текст исходного письма*\nЦитата документа\nВложенная цитата документа"

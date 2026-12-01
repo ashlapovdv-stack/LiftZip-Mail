@@ -292,6 +292,28 @@ class ReaderDeviceTest {
         historyText.forEach{assertEquals(0,matches(view,it))}
         assertEquals(1,matches(view,"Передал"))
     }
+    @Test fun aSavedSentReplyWithAdjacentInlineMarkupStillCollapsesItsWholeHistory() {
+        val header="On Tue, 10 Mar 2026, Reviewer <reviewer@example.com> wrote:"
+        val older="On Mon, 9 Mar 2026, Author <author@example.com> wrote:"
+        val url="https://example.com/catalog"
+        val body="Подтвердил\n\n$header\n> Смета согласована\n> $older\n> > Каталог 【目录】 $url REF-42"
+        val html="<p>Подтвердил</p><div class='gmail_attr'>${ComposeContent.escaped(header)}</div>"+
+            "<blockquote class='gmail_quote'><p>Смета согласована</p><div>${ComposeContent.escaped(older)}</div>"+
+            "<blockquote style='border-left:1px solid blue'><p>Каталог 【目录】<a href='$url'>$url</a> REF-42</p></blockquote></blockquote>"
+        rule.setContent{MailTheme{reader(message.copy(id="sent-adjacent-markup",localFolder="sent",body=body,htmlBody=html))}}
+        val view=loaded()
+        val toggle=NativeHistoryControl(rule,"Предыдущие сообщения: 2")
+        assertEquals(1,matches(view,"Подтвердил"))
+        assertEquals(0,matches(view,"Смета согласована"))
+        assertEquals(0,matches(view,url))
+        changeHistory(view,toggle,true,::tapPaintedHistoryCapsule)
+        assertEquals(1,matches(view,"Смета согласована"))
+        assertEquals(1,matches(view,url))
+        assertEquals(1,matches(view,"REF-42"))
+        changeHistory(view,toggle,false,::tapPaintedHistoryCapsule)
+        assertEquals(0,matches(view,url))
+        assertEquals(1,matches(view,"Подтвердил"))
+    }
     @Test fun longHtmlCitationSharesScrollingAndRevealsItsFinalLine() {
         val header="On 7 Nov 2026, sender@example.com wrote:"
         val old=(1..32).joinToString("\n"){"Строка цитаты $it"}+"\nПоследняя строка цитаты"
