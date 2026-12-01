@@ -142,14 +142,13 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -no-metrics
-          # On the disposable AOSP emulator Quickstep can ANR during boot and hold
-          # window focus over every following test. The suite launches activities directly.
+          # Quickstep can ANR during cold boot before the first APK installation.
+          # Stop its boot process once Mail is foreground. The launcher stays enabled
+          # so SystemUI can supply normal gesture and three-button navigation.
           script: |
-            adb shell pm disable-user --user 0 com.android.launcher3
-            adb shell am force-stop --user 0 com.android.launcher3
-            adb shell pm list packages -d | tr -d '\r' | grep -Fx 'package:com.android.launcher3'
             adb install -r upgrade-baseline/app-debug.apk
             adb shell am start -W -n ru.liftzip.mail/.MainActivity
+            adb shell am force-stop --user 0 com.android.launcher3
             adb shell run-as ru.liftzip.mail mkdir -p files
             adb shell run-as ru.liftzip.mail touch files/upgrade-probe
             adb shell am force-stop ru.liftzip.mail
