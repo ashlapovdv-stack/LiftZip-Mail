@@ -110,25 +110,30 @@ class InboxDeviceTest {
             density=LocalDensity.current.density
             val fraction=remember{ {progress.floatValue} }
             MaterialTheme(colorScheme=lightColorScheme(surface=Color.White)) {
-                InboxViewport(fraction,{},Modifier.fillMaxSize().background(Color.White),header={
-                    Box(Modifier.fillMaxWidth().height(160.dp).background(Color.Blue))
-                },bottomVisible=bottomVisible,bottom={Box(Modifier.fillMaxWidth().height(80.dp).background(Color.Green))},list={padding->
-                    LazyColumn(Modifier.fillMaxSize(),contentPadding=padding) {
-                        item(key="gap"){Box(Modifier.fillMaxWidth().height(100.dp))}
-                        item(key="mail"){Box(Modifier.fillMaxWidth().height(2000.dp).background(Color.Red))}
-                    }
-                })
+                // Sample the app panel inside the viewport. Three-button navigation
+                // can paint a system contrast scrim over the bottom of the window.
+                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    InboxViewport(fraction,{},Modifier.fillMaxSize().testTag("panel-viewport").background(Color.White),header={
+                        Box(Modifier.fillMaxWidth().height(160.dp).background(Color.Blue))
+                    },bottomVisible=bottomVisible,bottom={Box(Modifier.fillMaxWidth().height(80.dp).background(Color.Green))},list={padding->
+                        LazyColumn(Modifier.fillMaxSize(),contentPadding=padding) {
+                            item(key="gap"){Box(Modifier.fillMaxWidth().height(100.dp))}
+                            item(key="mail"){Box(Modifier.fillMaxWidth().height(2000.dp).background(Color.Red))}
+                        }
+                    })
+                }
             }
         }
         rule.waitForIdle()
-        val pixels=rule.onRoot().captureToImage().toPixelMap()
+        val viewport=rule.onNodeWithTag("panel-viewport")
+        val pixels=viewport.captureToImage().toPixelMap()
         val gap=pixels[pixels.width/2,(90*density).toInt()]
         assertEquals(1f,gap.red,0.04f);assertEquals(1f,gap.green,0.04f);assertEquals(1f,gap.blue,0.04f)
         val bottom=pixels[pixels.width/2,pixels.height-(40*density).toInt()]
         assertEquals(0f,bottom.red,0.04f);assertEquals(1f,bottom.green,0.04f);assertEquals(0f,bottom.blue,0.04f)
         saveDeviceScreenshot(rule,"partial-panels")
         rule.runOnIdle{bottomVisible.value=false};rule.waitForIdle()
-        val hidden=rule.onRoot().captureToImage().toPixelMap()
+        val hidden=viewport.captureToImage().toPixelMap()
         val uncovered=hidden[hidden.width/2,hidden.height-(40*density).toInt()]
         assertEquals(1f,uncovered.red,0.04f);assertEquals(0f,uncovered.green,0.04f);assertEquals(0f,uncovered.blue,0.04f)
         saveDeviceScreenshot(rule,"hidden-panels")
