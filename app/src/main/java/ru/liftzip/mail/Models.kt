@@ -54,6 +54,12 @@ data class ComposeDraft(
 enum class MailFolder(val label: String, val key: String) {
     INBOX("Входящие", "inbox"), UNREAD("Непрочитанные", "unread"), STARRED("Избранное", "starred"),
     SENT("Отправленные", "sent"), DRAFTS("Черновики", "drafts");
+    internal val searchScope get() = if (this == UNREAD || this == STARRED) this else INBOX
+    internal fun includesStatus(m: MailItem) = when (this) {
+        UNREAD -> FolderRules.unread(m)
+        STARRED -> m.starred && !FolderRules.draft(m) && !FolderRules.trash(m) && m.localFolder != "outbox"
+        else -> true
+    }
     val navigationLabel get()=when(this){UNREAD->"Непроч.";SENT->"Отправл.";else->label}
 }
 
@@ -91,13 +97,12 @@ object MailRules {
     fun filter(messages: List<MailItem>, accountId: String?, folder: MailFolder, query: String): List<MailItem> {
         if (query.isNotBlank()) {
             val terms = MailContent.searchTerms(query)
-            return searchResults(messages, accountId) { MailContent.matches(it, terms) }
+            return searchResults(messages, accountId, folder) { MailContent.matches(it, terms) }
         }
         return FolderRules.display(messages).filter { m ->
             (accountId == null || m.accountId == accountId) &&
                 when(folder) {
-                    MailFolder.STARRED -> m.starred && !FolderRules.draft(m) && !FolderRules.trash(m) && m.localFolder!="outbox"
-                    MailFolder.UNREAD -> FolderRules.unread(m)
+                    MailFolder.STARRED, MailFolder.UNREAD -> folder.includesStatus(m)
                     MailFolder.SENT -> FolderRules.sent(m)
                     MailFolder.DRAFTS -> FolderRules.draft(m)
                     else -> m.localFolder == folder.key
@@ -105,9 +110,9 @@ object MailRules {
         }.sortedByDescending { it.date }.let{if(folder in setOf(MailFolder.SENT,MailFolder.DRAFTS,MailFolder.UNREAD,MailFolder.STARRED))FolderRules.deduplicate(it,folder==MailFolder.DRAFTS)else it}
     }
 
-    internal fun searchResults(messages: List<MailItem>, accountId: String?, matches: (MailItem) -> Boolean): List<MailItem> {
+    internal fun searchResults(messages: List<MailItem>, accountId: String?, scope: MailFolder = MailFolder.INBOX, matches: (MailItem) -> Boolean): List<MailItem> {
         val visible = FolderRules.display(messages).filter {
-            (accountId == null || it.accountId == accountId) && it.localFolder != "outbox" && matches(it)
+            (accountId == null || it.accountId == accountId) && it.localFolder != "outbox" && scope.includesStatus(it) && matches(it)
         }
         return FolderRules.deduplicate(visible, preferDraft = true)
     }

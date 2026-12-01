@@ -379,7 +379,7 @@ private val Paper=Color(0xFFF8F9F6)
                     val memory=inboxMemory.getOrPut(memoryKey){InboxMemory()}
                     savedScreens.SaveableStateProvider(memoryKey){InboxScreen(s,currentAccount,folder,serverPath,memory,drawerState=inboxDrawer,readLocalInboxPage=vm::localInboxPage,onAccount={currentAccount=it;serverPath=null},onEnable=vm::setAccountEnabled,onFolder={folder=it;serverPath=null},
                     onServerFolder={currentAccount=it.accountId;folder=MailFolder.INBOX;serverPath=it.path},onQueue={route="actions"},onAdd={route="add"},onExit={(context as? ComponentActivity)?.finish()},
-                    onNoticeAnchor={anchor("inbox",it)},onSettings={route="settings"},onDelivery={route="delivery"},onRefresh={if(serverPath!=null || folder in setOf(MailFolder.SENT,MailFolder.DRAFTS))vm.refreshFolders(folder,currentAccount,serverPath)else vm.refresh()},onCompose={compose()},onStar=vm::star,onMarkRead=vm::markRead,onDelete=vm::deleteMessages,onSpam=vm::spamMessages,onSearch={vm.search(it,currentAccount)},onMoreSearch=vm::moreSearchResults,onRetrySearch=vm::retrySearch,onOpen={m->
+                    onNoticeAnchor={anchor("inbox",it)},onSettings={route="settings"},onDelivery={route="delivery"},onRefresh={if(serverPath!=null || folder in setOf(MailFolder.SENT,MailFolder.DRAFTS))vm.refreshFolders(folder,currentAccount,serverPath)else vm.refresh()},onCompose={compose()},onStar=vm::star,onMarkRead=vm::markRead,onDelete=vm::deleteMessages,onSpam=vm::spamMessages,onSearch={vm.search(it,currentAccount,folder.searchScope)},onMoreSearch=vm::moreSearchResults,onRetrySearch=vm::retrySearch,onOpen={m->
                         if(s.loaded && !vm.canOpen(m.id))return@InboxScreen
                         selected=m.id
                         if(FolderRules.draft(m))vm.openDraft(m.id){full->if(route=="inbox" && selected==m.id)compose(full)}
@@ -531,14 +531,14 @@ private val Paper=Color(0xFFF8F9F6)
         bottomVisible.value=true
     }
 
-    LaunchedEffect(query,accountId,s.startupInbox){if(!s.startupInbox)onSearch(query)}
+    LaunchedEffect(query,accountId,folder.searchScope,s.startupInbox){if(!s.startupInbox)onSearch(query)}
     var usingStartupRows by remember{mutableStateOf(s.startupInbox)}
     val visibleState=remember(accountId,folder,serverPath,query){
         mutableStateOf(if(s.startupInbox)InboxRows(s.messages) else if(query.isBlank())memory.rows else null)
     }
     var pinFirstId by remember(accountId,folder,serverPath,query){mutableStateOf<String?>(null)}
     val usesLocalPages=readLocalInboxPage!=null && folder==MailFolder.INBOX && serverPath==null && query.isBlank()
-    LaunchedEffect(s.startupInbox,s.messages,s.accounts,s.actions,accountId,folder,query,s.searchIds,s.serverSearchIds,s.searchQuery,s.searchAccountId,serverPath) {
+    LaunchedEffect(s.startupInbox,s.messages,s.accounts,s.actions,accountId,folder,query,s.searchIds,s.serverSearchIds,s.searchQuery,s.searchAccountId,s.searchScope,serverPath) {
         fun publish(updated: InboxRows) {
             val atTop=!memory.list.isScrollInProgress && memory.list.firstVisibleItemIndex==0 && memory.list.firstVisibleItemScrollOffset==0
             val first=updated.ids.firstOrNull()
@@ -595,8 +595,8 @@ private val Paper=Color(0xFFF8F9F6)
         val updated=withContext(kotlinx.coroutines.Dispatchers.Default) {
             val active=SyncRules.activeMessages(s.messages,s.accounts,accountId)
             val items = when {
-                query.isNotBlank() && (s.searchQuery != query || s.searchAccountId != accountId) -> emptyList()
-                query.isNotBlank() -> MailRules.searchResults(active, accountId) { it.id in s.searchIds || it.id in s.serverSearchIds }
+                query.isNotBlank() && (s.searchQuery != query || s.searchAccountId != accountId || s.searchScope != folder.searchScope) -> emptyList()
+                query.isNotBlank() -> MailRules.searchResults(active, accountId, folder.searchScope) { it.id in s.searchIds || it.id in s.serverSearchIds }
                 serverPath == null -> MailRules.filter(active, accountId, folder, "")
                 else -> FolderRules.deduplicate(active.filter { it.remoteFolder == serverPath }, preferDraft = true)
             }
@@ -624,7 +624,7 @@ private val Paper=Color(0xFFF8F9F6)
     val nearEndValue=remember(nearEnd){{nearEnd.value}}
     var scrollableContent by remember(memory){mutableStateOf<Boolean?>(null)}
     val historyFooter=folder==MailFolder.INBOX && serverPath==null && !s.startupInbox && query.isBlank()
-    val searchPending = query.isNotBlank() && (s.searchQuery != query || s.searchAccountId != accountId || s.searching || s.serverSearching)
+    val searchPending = query.isNotBlank() && (s.searchQuery != query || s.searchAccountId != accountId || s.searchScope != folder.searchScope || s.searching || s.serverSearching)
     val itemKeys=remember(visibleIds,historyFooter){buildSet<Any>{if(visibleIds.isEmpty())add("empty")else addAll(visibleIds);if(historyFooter)add("history-footer")}}
     if(visibleState.value!=null)ObserveInboxScrollability(memory.list,itemKeys,visibleIds to LocalDensity.current.fontScale,panelMetrics){scrollable->
         scrollableContent=scrollable
@@ -736,11 +736,12 @@ private val Paper=Color(0xFFF8F9F6)
                         }
                     }
                 Row(Modifier.fillMaxWidth().padding(horizontal=22.dp,vertical=2.dp),verticalAlignment=Alignment.CenterVertically) {
+                    val scopeLabel = if (folder.searchScope == MailFolder.INBOX) "Все папки" else folder.label
                     val description = when {
                         query.isBlank() -> "${visible.size} писем · $visibleUnread непрочитанных"
-                        searchPending -> "Все папки · Идёт поиск…"
+                        searchPending -> "$scopeLabel · Идёт поиск…"
                         s.searchIssue != null -> s.searchIssue
-                        else -> "Все папки · Найдено: ${visible.size}"
+                        else -> "$scopeLabel · Найдено: ${visible.size}"
                     }
                     Text(description, modifier=Modifier.weight(1f), style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     if (query.isNotBlank() && !searchPending && s.searchIssue != null)

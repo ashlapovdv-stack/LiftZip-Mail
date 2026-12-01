@@ -17,7 +17,7 @@ data class UiState(val loaded: Boolean=false,val accounts: List<MailAccount> = e
     val poll: PollSettings=PollSettings(),val historyDownload: HistoryDownload=HistoryDownload(),val checks: Map<String,SyncCheck> = emptyMap(),val historyWork: HistoryWorkState=HistoryWorkState.UNKNOWN,
     val background: BackgroundCheck=BackgroundCheck(),val backgroundRuntime: BackgroundRuntime=BackgroundRuntime(),val notificationAccess: NotificationAccess=NotificationAccess(),val bodyCache: BodyCacheStatus=BodyCacheStatus(),
     val opened: MailItem?=null,val searchQuery: String="",val searchIds: Set<String> = emptySet(),val searching: Boolean=false,
-    val searchAccountId: String? = null, val serverSearchIds: Set<String> = emptySet(), val serverSearching: Boolean = false,
+    val searchAccountId: String? = null, val searchScope: MailFolder = MailFolder.INBOX, val serverSearchIds: Set<String> = emptySet(), val serverSearching: Boolean = false,
     val searchIssue: String? = null, val moreSearchResults: Boolean = false,
     val refreshing: Boolean=false,val unreadRefreshing: Boolean=false,val busy: Boolean=false,val notice: ServiceNotice?=null,
     val forwarding: Map<String,ForwardPlan> = emptyMap(),val attachmentBusy: Set<String> = emptySet(),val autoHidePanels: Boolean=true,val folders: List<ServerFolder> = emptyList(),val actions: List<MailAction> = emptyList(),val storage: StorageStatus=StorageStatus(),val fastMail: FastMailStatus=FastMailStatus(),val style: MailStyle=MailStyle.STANDARD,
@@ -71,14 +71,14 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            val localScope = query.map { it.text to it.accountId }.distinctUntilChanged()
-            combine(localScope, repo.snapshot) { scope, snapshot -> scope to snapshot.messages.takeIf { scope.first.isNotBlank() } }
+            val localScope = query.map { it.copy(limit=SEARCH_PAGE_SIZE, attempt=0) }.distinctUntilChanged()
+            combine(localScope, repo.snapshot) { scope, snapshot -> scope to snapshot.messages.takeIf { scope.text.isNotBlank() } }
                 .distinctUntilChanged().flowOn(Dispatchers.Default).collectLatest { (scope, _) ->
-                    if (scope.first.isBlank()) return@collectLatest
+                    if (scope.text.isBlank()) return@collectLatest
                     try {
-                        val ids = repo.search(scope.first)
+                        val ids = repo.search(scope.text)
                         mutable.update {
-                            if (it.searchQuery == scope.first && it.searchAccountId == scope.second) it.copy(searchIds = ids, searching = false) else it
+                            if (it.searchQuery == scope.text && it.searchAccountId == scope.accountId && it.searchScope == scope.scope) it.copy(searchIds = ids, searching = false) else it
                         }
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
@@ -141,12 +141,12 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
     internal suspend fun localInboxPage(accountId: String?,after: LocalInboxCursor?,limit: Int)=
         repo.localInboxPage(accountId,after,limit)
 
-    fun search(text: String, accountId: String?) {
+    fun search(text: String, accountId: String?, scope: MailFolder) {
         val previous = query.value
-        if (previous.text == text && previous.accountId == accountId) return
-        mutable.update { it.copy(searchQuery = text, searchAccountId = accountId, searchIds = emptySet(), serverSearchIds = emptySet(),
+        if (previous.text == text && previous.accountId == accountId && previous.scope == scope) return
+        mutable.update { it.copy(searchQuery = text, searchAccountId = accountId, searchScope = scope, searchIds = emptySet(), serverSearchIds = emptySet(),
             searching = text.isNotBlank(), serverSearching = text.isNotBlank(), searchIssue = null, moreSearchResults = false) }
-        query.value = MailboxQuery(text, accountId)
+        query.value = MailboxQuery(text, accountId, scope)
     }
 
     fun moreSearchResults() { query.update { it.copy(limit = it.limit + SEARCH_PAGE_SIZE) } }

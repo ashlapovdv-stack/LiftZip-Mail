@@ -407,6 +407,8 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
             }
             for (target in folders) {
                 currentCoroutineContext().ensureActive()
+                if (query.scope == MailFolder.UNREAD && target.role in setOf(FolderRole.DRAFTS, FolderRole.SENT, FolderRole.TRASH, FolderRole.JUNK)) continue
+                if (query.scope == MailFolder.STARRED && target.role in setOf(FolderRole.DRAFTS, FolderRole.TRASH)) continue
                 val page = try {
                     reader.call {
                         val folder = connection.getFolder(target.path) as IMAPFolder
@@ -414,7 +416,7 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
                         try {
                             val validity = folder.uidValidity
                             val known = byFolder[target.path].orEmpty().filter { it.validity == validity }.associateBy { it.uid }
-                            val matches = folder.doCommand { protocol -> searchUids(protocol, terms) } as LongArray
+                            val matches = folder.doCommand { protocol -> searchUids(protocol, terms, query.scope) } as LongArray
                             matches.sortDescending()
                             val pageUids = matches.take(query.limit)
                             val missing = pageUids.filterNot(known::containsKey)

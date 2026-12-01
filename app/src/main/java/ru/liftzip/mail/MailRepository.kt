@@ -300,7 +300,7 @@ class MailRepository(private val context: Context) {
                     }
                 }
                 if (additions.isNotEmpty()) {
-                    db.applyInbox(emptyList(), additions)
+                    db.putMessages(additions)
                     refresh(messages = state.value.messages + additions.map(MailContent::preview))
                 }
                 matched

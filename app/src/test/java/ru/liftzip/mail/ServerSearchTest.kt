@@ -29,6 +29,14 @@ class ServerSearchTest {
         assertEquals("A0 UID SEARCH CHARSET UTF-8 UNDELETED TEXT {8}\r\nлифт\r\n", sent.toString("UTF-8"))
     }
 
+    @Test fun virtualFoldersFilterOnTheServerBeforePaging() {
+        for ((scope, key) in listOf(MailFolder.UNREAD to "UNSEEN", MailFolder.STARRED to "FLAGGED")) {
+            val sent = ByteArrayOutputStream()
+            searchUids(protocol("* SEARCH\r\nA0 OK complete\r\n", sent), listOf("item"), scope)
+            assertTrue(sent.toString("UTF-8").contains("UID SEARCH UNDELETED $key TEXT item"))
+        }
+    }
+
     @Test fun aServerErrorIsNotAnEmptySuccessfulSearch() {
         val sent = ByteArrayOutputStream()
         assertThrows(CommandFailedException::class.java) {
