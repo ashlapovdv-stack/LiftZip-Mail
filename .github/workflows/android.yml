@@ -137,14 +137,17 @@ jobs:
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
-          # The Pixel Launcher ANR dialog on the Google image can take focus
-          # from the entire suite. The signed upgrade and gesture jobs still use it.
           target: default
           arch: x86_64
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -no-metrics
+          # On the disposable AOSP emulator Quickstep can ANR during boot and hold
+          # window focus over every following test. The suite launches activities directly.
           script: |
+            adb shell pm disable-user --user 0 com.android.launcher3
+            adb shell am force-stop --user 0 com.android.launcher3
+            adb shell pm list packages -d | tr -d '\r' | grep -Fx 'package:com.android.launcher3'
             adb install -r upgrade-baseline/app-debug.apk
             adb shell am start -W -n ru.liftzip.mail/.MainActivity
             adb shell run-as ru.liftzip.mail mkdir -p files
@@ -157,9 +160,9 @@ jobs:
             adb shell am instrument -w -e class 'ru.liftzip.mail.ServerMailboxSearchDeviceTest,ru.liftzip.mail.MailScreensDeviceTest#inboxSearchShowsSentAndServerOnlyResultsAndClearingRestoresInbox' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mailbox-search-check.txt
             cat mailbox-search-check.txt
             grep -Fx 'OK (2 tests)' mailbox-search-check.txt
-            adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderDeviceTest#sentForwardWithOptionalLinkTargetsOpensFoldedAndExpandsInPlace' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > sent-quote-check.txt
+            adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderDeviceTest#sentForwardWithOptionalLinkTargetsOpensFoldedAndExpandsInPlace,ru.liftzip.mail.ReaderDeviceTest#bottomPostedSentReplyShowsTheAnswerBeforeTheHistoryButton,ru.liftzip.mail.ReaderDeviceTest#pastedHtmlReplyFoldsTheOuterQuoteWithItsNestedTables' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > sent-quote-check.txt
             cat sent-quote-check.txt
-            grep -Fx 'OK (1 test)' sent-quote-check.txt
+            grep -Fx 'OK (3 tests)' sent-quote-check.txt
             adb shell am instrument -w -e class ru.liftzip.mail.BackgroundJournalDeviceTest ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > background-journal-check.txt
             cat background-journal-check.txt
             grep -Eq '^OK \([0-9]+ tests?\)' background-journal-check.txt
