@@ -17,6 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+  LIFTZIP_BASELINE_RUN: '46627196878'
 
 jobs:
   build:
@@ -67,11 +68,20 @@ jobs:
           cache: gradle
       - name: Build the signed release with R8
         run: bash ./gradlew --no-daemon :app:assembleRelease
-      - name: Download the debug APK from this run
+      - name: Download the prior debug APK to seed upgrade data
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: LiftZip-Mail-debug
+          run-id: ${{ env.LIFTZIP_BASELINE_RUN }}
+          github-token: ${{ github.token }}
           path: upgrade-baseline-debug
+      - name: Download the previously delivered signed release
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v5
+        with:
+          name: LiftZip-Mail-optimized
+          run-id: ${{ env.LIFTZIP_BASELINE_RUN }}
+          github-token: ${{ github.token }}
+          path: upgrade-baseline-release
       - name: Free runner space for emulator
         run: sudo rm -rf /usr/share/dotnet /opt/ghc
       - name: Enable emulator acceleration
@@ -112,7 +122,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: LiftZip-Mail-debug
-          run-id: 46617503076
+          run-id: ${{ env.LIFTZIP_BASELINE_RUN }}
           github-token: ${{ github.token }}
           path: upgrade-baseline
       - name: Free runner space for the Android userdata image

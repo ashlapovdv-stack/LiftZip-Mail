@@ -252,6 +252,28 @@ class ReaderDeviceTest {
         assertEquals(1,matches(view,"Текущий ответ"))
         saveDeviceScreenshot(rule,"linked-mime-history")
     }
+    @Test fun bottomPostedSentReplyShowsTheAnswerBeforeTheHistoryButton() {
+        val header = "Сотрудник писал(а) 2026-10-14 10:32:"
+        val prior = "On Tue, 13 Oct 2026, editor@example.org wrote:"
+        val plain = "$header\n\n> Старый вопрос\n> $prior\n> Предыдущая сумма\n\nСколько нужно?\n\nПришлите реквизиты."
+        val html = "<p id='reply-intro'>$header</p><blockquote><p>Старый вопрос</p>" +
+            "<p>$prior</p><blockquote>Предыдущая сумма</blockquote></blockquote>" +
+            "<p>Сколько нужно?</p><p>Пришлите реквизиты.</p>"
+        val sent = message.copy(id="bottom-posted",localFolder="sent",body=plain,htmlBody=html,contentCached=true)
+        rule.setContent { MailTheme { reader(sent) } }
+        val view = loaded()
+        val toggle = NativeHistoryControl(rule, "Предыдущие сообщения: 2")
+        assertEquals(1, matches(view, "Сколько нужно?"))
+        assertEquals(1, matches(view, "Пришлите реквизиты."))
+        assertEquals(0, matches(view, "Старый вопрос"))
+        changeHistory(view,toggle,true,::tapPaintedHistoryCapsule)
+        assertEquals(1, matches(view, "Предыдущая сумма"))
+        assertEquals(1, matches(view, "Сколько нужно?"))
+        changeHistory(view,toggle,false,::tapPaintedHistoryCapsule)
+        assertEquals(0, matches(view, "Предыдущая сумма"))
+        assertEquals(1, matches(view, "Пришлите реквизиты."))
+    }
+
     @Test fun replyingAgainKeepsTheHistoryButtonForAFlattenedProviderAlternative() {
         val older="On Mon, 9 Nov 2026, Original <original@example.com> wrote:"
         val recent="On Tue, 10 Nov 2026, Reply <reply@example.com> wrote:"

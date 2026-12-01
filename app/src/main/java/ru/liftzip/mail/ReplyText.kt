@@ -1,6 +1,6 @@
 package ru.liftzip.mail
 
-data class ReplyParts(val current: String, val quoted: String? = null) {
+data class ReplyParts(val current: String, val quoted: String? = null, val quoteFirst: Boolean = false) {
     val canCollapse: Boolean get() = !quoted.isNullOrBlank() && current.isNotBlank()
 }
 
@@ -12,6 +12,10 @@ object ReplyText {
     private val headerEnd = Regex("(?:\\bwrote|(?<!\\p{L})писал(?:а|\\(а\\))?):\\s*$", RegexOption.IGNORE_CASE)
     private val englishEnd = Regex("\\bwrote:\\s*$", RegexOption.IGNORE_CASE)
     private val russianEnd = Regex("(?<!\\p{L})писал(?:а|\\(а\\))?:\\s*$", RegexOption.IGNORE_CASE)
+    internal val authorThenDate = Regex(
+        """^(.+?)\s+(?:писал(?:а|\(а\))?|wrote)\s+(\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s+[+-]\d{2}:?\d{2})?)\s*:$""",
+        RegexOption.IGNORE_CASE
+    )
 
     fun split(body: String): ReplyParts {
         val text = body.replace("\r\n", "\n").replace('\r', '\n')
@@ -29,7 +33,7 @@ object ReplyText {
                 Regex("(?:^|\\s)от\\s+.+@.+:\\s*$",RegexOption.IGNORE_CASE).containsMatchIn(headerLines.take(count).joinToString(" "){it.trim()})
             }
             val ours = Regex("^[─━]{5,}$").matches(line) && following.endsWith("пишет:",true)
-            if (english || russian || mailRu || ours || original.matches(line)) {
+            if (english || russian || mailRu || ours || original.matches(line) || authorThenDate.matches(line)) {
                 boundary = index
                 break
             }
@@ -44,9 +48,21 @@ object ReplyText {
             }
             if (hasQuote) boundary = index + 1
         }
-        if (boundary <= 0) return ReplyParts(body)
+        if (boundary < 0) return ReplyParts(body)
         val tail = lines.subList(boundary,lines.size)
         val firstQuote = tail.indexOfFirst { it.trimStart().startsWith('>') }
+        if (lines.take(boundary).all { it.isBlank() }) {
+            // A leading attribution and one uninterrupted > block can be followed by
+            // a bottom-posted reply. Alternating questions and answers stay together.
+            if (firstQuote <= 0 || ConversationText.attributionLength(tail) !=
+                tail.take(firstQuote).indexOfLast { it.isNotBlank() } + 1) return ReplyParts(body)
+            val answer = (firstQuote + 1 until tail.size).firstOrNull {
+                tail[it].isNotBlank() && !tail[it].trimStart().startsWith('>')
+            } ?: return ReplyParts(body)
+            if (tail.drop(answer).any { it.trimStart().startsWith('>') }) return ReplyParts(body)
+            return ReplyParts(tail.drop(answer).joinToString("\n").trimEnd(),
+                tail.take(answer).joinToString("\n").trim(), quoteFirst = true)
+        }
         if(firstQuote>=0 && tail.drop(firstQuote).any{it.isNotBlank() && !it.trimStart().startsWith('>')})return ReplyParts(body)
         val current = lines.take(boundary).joinToString("\n").trimEnd()
         val quote = lines.drop(boundary).joinToString("\n").trim()

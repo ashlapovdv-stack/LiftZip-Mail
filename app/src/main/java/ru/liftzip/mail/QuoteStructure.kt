@@ -1,5 +1,6 @@
 package ru.liftzip.mail
 
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Comment
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -55,6 +56,36 @@ internal object QuoteStructure {
             enclosedAttribution(parent)===element && groupedBody(parent)?.let(isQuote)!=true)return -1
         return if(element!==root && isQuote(element) && groupedBody(element)?.let(isQuote)!=true)1 else 0
     }
+    /** Produce a text projection with quote depth from already sanitized HTML. */
+    fun plainProjection(safe: String): String {
+        val doc=Jsoup.parseBodyFragment(safe)
+        fun quote(element: Element)=element.normalName()=="blockquote" || element.attr("type").equals("cite",true) ||
+            providerBoundary(element)
+        if(doc.body().getAllElements().none(::quote))return HtmlMail.text(safe)
+        doc.select("a[href]").forEach{a->HtmlMail.link(a.attr("href"))?.let{url->if(a.text().trim()!=url)a.appendText(" ($url)")}}
+        val lines=mutableListOf<String>();val line=StringBuilder();var depth=0
+        fun flush(){val text=line.toString().trim();if(text.isNotEmpty())lines+=("> ".repeat(depth)+text);line.setLength(0)}
+        NodeTraversor.traverse(object: NodeVisitor {
+            override fun head(node: Node,level: Int) {
+                if(node is TextNode)line.append(node.text())
+                if(node is Element) {
+                    val change=depthChange(node,doc.body(),::quote)
+                    if(change!=0){flush();depth+=change}
+                    if(node.isBlock || node.normalName()=="br")flush()
+                    if(node.normalName() in setOf("td","th"))line.append(' ')
+                }
+            }
+            override fun tail(node: Node,level: Int) {
+                if(node is Element) {
+                    if(node.isBlock)flush()
+                    val change=depthChange(node,doc.body(),::quote)
+                    if(change!=0){flush();depth-=change}
+                }
+            }
+        },doc.body())
+        flush();return lines.joinToString("\n")
+    }
+
     private fun comparisonSpace(char: Char)=char.isWhitespace() || char=='\u200B' || char=='\uFEFF'
     private fun contentLength(text: String)=text.count{!comparisonSpace(it) && it!='\uFFFC'}
 

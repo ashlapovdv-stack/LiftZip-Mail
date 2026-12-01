@@ -6,7 +6,8 @@ data class QuotedMessage(val sender: String?,val date: String?,val body: String,
         return addresses.any{it.lowercase() in emails}
     }
 }
-data class QuotedConversation(val current: String,val messages: List<QuotedMessage>,val original: String,val quotedBody: String?=null)
+data class QuotedConversation(val current: String,val messages: List<QuotedMessage>,val original: String,val quotedBody: String?=null,
+    val quoteFirst: Boolean = false)
 
 /** Recognizes nested text quotations, not server threads. Ambiguous inline replies stay intact. */
 object ConversationText {
@@ -17,7 +18,7 @@ object ConversationText {
     private val russianDate=Regex("^(\\d{1,2}\\s+\\p{L}+\\s+\\d{4}(?:\\s*г\\.?)?(?:[, ]+\\d{1,2}:\\d{2}(?::\\d{2})?)?(?:\\s*[+-]\\d{2}:?\\d{2})?)\\s+(.+)$")
 
     fun parse(body: String): QuotedConversation {
-        val parts=ReplyText.split(body)
+        val parts=ReplyText.split(PlainLinkReferences.expand(body))
         if(!parts.canCollapse)return QuotedConversation(body,emptyList(),body)
         val messages=mutableListOf<QuotedMessage>()
         var remaining=parts.quoted.orEmpty()
@@ -30,11 +31,11 @@ object ConversationText {
             if(quotedBody==null)quotedBody=cleanQuote(text)
             val nested=ReplyText.split(text)
             messages+=QuotedMessage(header?.sender?.let(::cleanQuote),header?.date?.let(::cleanQuote),cleanQuote(if(nested.canCollapse)nested.current else text),header?.attribution?.let(::cleanQuote),header?.recipients?.let(::cleanQuote),header?.subject?.let(::cleanQuote))
-            if(!nested.canCollapse)return QuotedConversation(parts.current,messages,body,quotedBody)
+            if(!nested.canCollapse)return QuotedConversation(parts.current,messages,body,quotedBody,parts.quoteFirst)
             remaining=nested.quoted.orEmpty()
         }
         messages+=QuotedMessage(null,null,remaining)
-        return QuotedConversation(parts.current,messages,body,quotedBody)
+        return QuotedConversation(parts.current,messages,body,quotedBody,parts.quoteFirst)
     }
 
     private fun peel(source: List<String>): List<String> {
@@ -45,8 +46,13 @@ object ConversationText {
         }
         return lines
     }
+    internal fun attributionLength(lines: List<String>): Int? = header(lines)?.lines
+
     private fun header(lines: List<String>): Header? {
         val first=lines.firstOrNull()?.trim().orEmpty()
+        ReplyText.authorThenDate.matchEntire(first)?.let {
+            return Header(1, it.groupValues[1], it.groupValues[2], first)
+        }
         if(Regex("^[─━]{5,}$").matches(first)) {
             val index=(1 until minOf(lines.size,5)).firstOrNull{lines[it].isNotBlank()}?:return null
             val author=lines[index].trim()

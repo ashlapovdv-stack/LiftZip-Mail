@@ -45,7 +45,15 @@ class ReaderAnalysisCache(private val budget: Long=4L*1024*1024,private val limi
     @Synchronized fun peek(key: Key)=entries[key]?.result
     fun prepare(key: Key): Pair<QuotedConversation,HtmlMail.HistoryAnalysis> {
         peek(key)?.let{return it}
-        val conversation=ConversationText.parse(key.body)
+        // For HTML-only mail the stored text is our own flat search projection.
+        // Recover its quote levels from the same HTML, including for previously cached mail.
+        val hasHtmlProjection = key.html.contains("<blockquote", ignoreCase=true) &&
+            (key.body.isBlank() || !key.body.lineSequence().any { it.trimStart().startsWith('>') } &&
+                key.body == HtmlMail.text(key.html))
+        val conversation = if (hasHtmlProjection) {
+            val projected = ConversationText.parse(QuoteStructure.plainProjection(key.html))
+            if (projected.messages.isNotEmpty()) projected.copy(original=key.body) else ConversationText.parse(key.body)
+        } else ConversationText.parse(key.body)
         val history=HtmlMail.analyzeHistory(key.html,conversation,key.attachments)
         val result=(if(history.separateHistory)conversation else conversation.copy(messages=emptyList())) to history
         val size=6L*key.body.length+4L*key.html.length+2L*(history.currentHtml.length+history.quotedHtml.length)

@@ -203,7 +203,8 @@ object HtmlMail {
         TRAILING_CONTENT,EMPTY_CURRENT,PLAIN_HISTORY_MISMATCH,SEPARATED
     }
     data class HistoryAnalysis(val currentHtml: String,val separateHistory: Boolean,val reason: HistoryReason,
-        val quotedHtml: String="",val inlineImagePaths: Set<String> = emptySet()) {
+        val quotedHtml: String="",val inlineImagePaths: Set<String> = emptySet(),val attributedCount: Int = 0) {
+        fun messageCount(conversation: QuotedConversation) = maxOf(attributedCount, conversation.messages.size)
         fun visibleAttachments(attachments: List<Attachment>)=
             attachments.filter{it.explicitAttachment || it.path !in inlineImagePaths}
     }
@@ -232,9 +233,22 @@ object HtmlMail {
             node=node.previousSibling();separators++
         }
         if(node==null)return null
-        if(node is Element && node.isBlock)return AttributionNodes(listOf(node))
+        if(node is Element && node.isBlock) {
+            // Some editors put the reply paragraphs and the sender line inside
+            // the same div. Move only the final logical line into the history.
+            if(node.children().any { it.isBlock || it.normalName()=="br" }) {
+                val last = node.childNodes().lastOrNull { it !is TextNode || !it.isBlank }
+                val end = if(last is Element && last.isBlock) AttributionNodes(listOf(last)) else inlineLine(last)
+                if(end != null && attributionHeader(historyText(end.html)))return end
+            }
+            return AttributionNodes(listOf(node))
+        }
+        return inlineLine(node)
+    }
+    private fun inlineLine(last: Node?): AttributionNodes? {
         // Attribution is often a sibling run: date text + <a>sender</a> + ':' .
         // Keep the whole run together; accepting only the anchor leaves a stale header.
+        var node=last
         val nodes=mutableListOf<Node>()
         while(node!=null && nodes.size<32) {
             if(node is Element && (node.isBlock || node.normalName()=="br"))break
@@ -263,19 +277,19 @@ object HtmlMail {
         val visible=normalizedHistoryText(historyText(element.outerHtml()))
         return visible.equals(address,true) || visible==normalizedHistoryText(message.sender.orEmpty())
     }
-    private fun contentAfter(root: Element,boundary: Element): Boolean {
-        var inside=false;var after=false;var found=false
+    private fun contentOutside(root: Element,boundary: Node,before: Boolean = false): Boolean {
+        var outside=before;var found=false
         NodeTraversor.traverse(object: NodeVisitor {
             override fun head(node: Node,depth: Int) {
-                if(node===boundary){inside=true;return}
-                if(!after || inside)return
+                if(node===boundary){outside=false;return}
+                if(!outside)return
                 when(node) {
                     is TextNode->if(node.text().isNotBlank())found=true
                     is Element->if(node.normalName() in setOf("img","table","hr") ||
                         node.attr("style").contains("url(",true))found=true
                 }
             }
-            override fun tail(node: Node,depth: Int) {if(node===boundary){inside=false;after=true}}
+            override fun tail(node: Node,depth: Int) {if(node===boundary)outside=!before}
         },root)
         return found
     }
@@ -284,6 +298,16 @@ object HtmlMail {
         return parsed.messages.firstOrNull()?.attribution?.let{
             normalizedHistoryText(it)==normalizedHistoryText(value)
         }==true
+    }
+    private fun attributedBlockquote(quote: Element): Boolean {
+        val first = quote.childNodes().firstOrNull { it is Element || it is TextNode && !it.isBlank }
+        val leading = when (first) {
+            is TextNode -> first.text()
+            is Element -> first.ownText()
+            else -> ""
+        }
+        return leading.isNotBlank() && attributionHeader(leading) ||
+            precedingAttribution(quote)?.let { attributionHeader(historyText(it.html)) } == true
     }
     /** Recognition only: retain the original HTML as the expanded representation.
      *  A plain projection corroborates a boundary but never replaces the rich history. */
@@ -312,7 +336,7 @@ object HtmlMail {
         val attributedContainers=mutableSetOf<Element>()
         for(candidate in candidates) {
             if(candidate.parents().any{it in attributedContainers})continue
-            if(contentAfter(doc.body(),candidate))continue
+            if(contentOutside(doc.body(),candidate) != conversation.quoteFirst)continue
             val provider=QuoteStructure.providerBoundary(candidate)
             val enclosed=QuoteStructure.enclosedAttribution(candidate)
             val boundary=QuoteStructure.groupedBody(candidate)?:if(enclosed!=null)candidate.clone().also{
@@ -350,6 +374,10 @@ object HtmlMail {
             val visibleBody=historyText(boundary.outerHtml())
             val headerInBody=attribution==null && attributionHeader(visibleBody.lineSequence().firstOrNull().orEmpty())
             if(attribution!=null || headerInBody)attributedContainers.add(candidate)
+            if(conversation.quoteFirst) {
+                val start = if(enclosed != null) candidate else attribution?.nodes?.firstOrNull() ?: continue
+                if(contentOutside(doc.body(),start,before=true))continue
+            }
             val bodies=setOf(normalizedHistoryText(visibleBody),normalizedHistoryText(text(boundary.outerHtml())))
             val attributed=attribution?.let{setOf(normalizedAttribution(historyText(it.html)),normalizedAttribution(text(it.html)))}
             fun attributionMatches(message: QuotedMessage): Boolean {
@@ -390,9 +418,18 @@ object HtmlMail {
                     runs.isNotEmpty() && runs.all{it.depth==0} &&
                         presentationText(plain)==presentationText(visibleBody)
                 }==true
+            val nestedBlocks by lazy { boundary.select("blockquote").filter { it !== boundary } }
             val presentation=!single && !completeChain && !structured && !flattenedProvider &&
                 attribution!=null && attributionMatches(units.first()) &&
-                conversation.quotedBody?.let{plain->QuotePresentation.matches(plain,boundary,::attributionHeader,QuoteStructure::boundary)}==true
+                conversation.quotedBody?.let{plain->
+                    QuotePresentation.matches(plain,boundary,::attributionHeader,QuoteStructure::boundary) ||
+                        // A plain alternative may mark only the outer email and print every
+                        // nested message at that same level. Only attributed mail citations
+                        // may lose depth here; an ordinary quoted passage must keep its depth.
+                        (boundary.normalName()=="blockquote" && plain.lineSequence().none { it.trimStart().startsWith('>') } &&
+                            nestedBlocks.isNotEmpty() && nestedBlocks.all(::attributedBlockquote) &&
+                            QuotePresentation.matches(plain,boundary,::attributionHeader,{false}))
+                }==true
             // A subsequent reply can wrap a provider message whose own plain
             // alternative had already flattened document blockquotes. Corroborate
             // that older message with the same rules, then verify the remaining
@@ -426,15 +463,22 @@ object HtmlMail {
             val nodes=shortened.getAllElements().toList()
             val attributionNodes=attributionPaths.map{path->resolveNode(shortened,path)}
             attributionNodes.forEach{it.remove()};nodes[path].remove()
-            if(text(shortened.outerHtml()).isBlank())return keep(HistoryReason.EMPTY_CURRENT)
+            val currentText = text(shortened.outerHtml())
+            if(currentText.isBlank())return keep(HistoryReason.EMPTY_CURRENT)
+            if(conversation.quoteFirst && normalizedHistoryText(conversation.current) !in setOf(
+                    normalizedHistoryText(currentText), normalizedHistoryText(historyText(shortened.outerHtml()))
+                ) && !QuotePresentation.matches(conversation.current,shortened.body(),::attributionHeader,QuoteStructure::boundary))continue
             val richHistory=(if(enclosed!=null)""else attribution?.html.orEmpty())+historyBoundary.outerHtml()
             // Preserve scoped stylesheet rules for the independently rendered citation.
             val styles=doc.select("style").joinToString(""){it.outerHtml()}
-            return HistoryAnalysis(shortened.outerHtml(),true,HistoryReason.SEPARATED,styles+richHistory)
+            // A converter may flatten several older messages into one run of plain
+            // text. Count only nested email attributions, not every indented passage.
+            val count = if (conversation.quoteFirst || presentation) 1 + nestedBlocks.count(::attributedBlockquote) else 0
+            return HistoryAnalysis(shortened.outerHtml(),true,HistoryReason.SEPARATED,styles+richHistory,attributedCount=count)
         }
         if(candidates.isEmpty())return keep(HistoryReason.NO_PROVIDER_BOUNDARY)
         if(providerRoots.size>1)return keep(HistoryReason.MULTIPLE_PROVIDER_BOUNDARIES)
-        if(candidates.any{contentAfter(doc.body(),it)})return keep(HistoryReason.TRAILING_CONTENT)
+        if(candidates.any{contentOutside(doc.body(),it)})return keep(HistoryReason.TRAILING_CONTENT)
         return keep(if(candidates.isEmpty())HistoryReason.NO_PROVIDER_BOUNDARY else HistoryReason.PLAIN_HISTORY_MISMATCH)
     }
     private fun horizontalInsets(style: String): Pair<Boolean,Boolean> {

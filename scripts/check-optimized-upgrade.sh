@@ -4,6 +4,7 @@ set -euo pipefail
 package=ru.liftzip.mail
 activity="$package/.MainActivity"
 baseline=upgrade-baseline-debug/app-debug.apk
+previous=upgrade-baseline-release/app/build/outputs/apk/release/app-release.apk
 optimized=app/build/outputs/apk/release/app-release.apk
 report=optimized-upgrade-check.txt
 trap 'adb logcat -d -s AndroidRuntime:E ActivityManager:W' ERR
@@ -13,6 +14,11 @@ adb shell am start -W -n "$activity"
 adb shell run-as "$package" mkdir -p files
 adb shell run-as "$package" touch files/upgrade-probe
 user_dir=$(adb shell run-as "$package" pwd | tr -d '\r')
+adb shell am force-stop "$package"
+adb install -r "$previous"
+adb shell am start -W -n "$activity"
+adb shell dumpsys package "$package" > previous-package.txt
+previous_code=$(sed -En 's/^[[:space:]]*versionCode=([0-9]+).*$/\1/p' previous-package.txt)
 adb shell am force-stop "$package"
 adb logcat -c
 
@@ -26,6 +32,7 @@ print(element["versionName"], element["versionCode"])
 ')
 sed -n 's/^[[:space:]]*versionName=//p' optimized-package.txt | grep -Fx "$version" > "$report"
 sed -En 's/^[[:space:]]*versionCode=([0-9]+).*$/\1/p' optimized-package.txt | grep -Fx "$code" >> "$report"
+test "$previous_code" -lt "$code"
 if grep -Eq 'flags=\[[^]]*DEBUGGABLE' optimized-package.txt; then
     echo "The optimized app must not be debuggable." >&2
     exit 1
@@ -45,4 +52,4 @@ if grep -q 'FATAL EXCEPTION' optimized-runtime.txt; then
     cat optimized-runtime.txt >&2
     exit 1
 fi
-echo "Debug APK data and app launch verified after installing the signed release." >> "$report"
+echo "Signed release upgrade from build $previous_code to $code retained app data and launched." >> "$report"

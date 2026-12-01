@@ -71,6 +71,19 @@ internal object QuotePresentation {
         val root=boundary.clone()
         root.select("head,style,script,noscript,[hidden]").remove()
         root.select("[style]").toList().filter{it.attr("style").contains(Regex("(?i)(display\\s*:\\s*none|visibility\\s*:\\s*hidden)"))}.forEach{it.remove()}
+        // Text exporters often represent a heading in capitals. Change only the
+        // comparison copy of that heading; URLs and normal case-sensitive text stay exact.
+        val headings = root.select("h1,h2,h3,h4,h5,h6")
+        if (headings.isNotEmpty()) {
+            val plainText = text(plain.lineSequence().joinToString(" ") { it.trimStart(' ', '\t', '>') })
+            for (heading in headings) {
+                val label = text(heading.text())
+                val capitals = label.uppercase()
+                if (label != capitals && capitals in plainText && label !in plainText) {
+                    heading.nodeStream(TextNode::class.java).forEach { it.text(it.wholeText.uppercase()) }
+                }
+            }
+        }
         val styled=root.getAllElements().filter { element->
             element.normalName() in setOf("b","strong","i","em") ||
                 Regex("(?i)(?:^|;)\\s*(?:font-weight\\s*:\\s*(?:bold|[6-9]00)|font-style\\s*:\\s*italic)(?:\\s*!important)?\\s*(?:;|$)").containsMatchIn(element.attr("style"))

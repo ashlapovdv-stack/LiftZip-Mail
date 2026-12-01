@@ -1112,7 +1112,7 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
                     if(unifiedHistory) UnifiedReaderDocument.assemble(
                         if(source.htmlBody.isNotBlank())history.currentHtml else HtmlMail.plain(parsed.current),
                         QuoteDisplay.nested(history.quotedHtml,parsed.messages).ifBlank { "<blockquote style=\"margin:0;padding-left:12px;border-left:2px solid #a58ac7\">"+HtmlMail.plain(parsed.quotedBody.orEmpty())+"</blockquote>" },
-                        historyExpanded,parsed.messages.size
+                        historyExpanded,history.messageCount(parsed)
                     ) else source.htmlBody
                 }
                 val readingSource=remember(source,unifiedHtml){if(unifiedHistory)source.copy(htmlBody=unifiedHtml)else source}
