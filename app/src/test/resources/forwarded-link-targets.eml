@@ -1,0 +1,39 @@
+From: Editor <editor@example.com>
+To: Team <team@example.com>
+Subject: Re: Fwd: Design review
+In-Reply-To: <review@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alternative-review"
+
+--alternative-review
+Content-Type: text/plain; charset=UTF-8
+
+Approved today.
+
+On Tue, 3 Mar 2026, Reviewer <reviewer@example.com> wrote:
+
+> Please review the notes.
+>
+> On Mon, 2 Mar 2026, Author <author@example.com> wrote:
+>
+> > ---------- Forwarded Message ----------
+> > From: Archive
+> > archive@example.com ( //contacts.example/entry?id=17 )
+> > To: Team team@example.com (
+> > //contacts.example/entry?id=42 )
+> > Subject: Meeting notes
+> >
+> > > See the minutes (https://docs.example/notes_(final)).
+> > > Last archived line.
+--alternative-review
+Content-Type: text/html; charset=UTF-8
+
+<div>Approved today.</div><div class="gmail_attr">On Tue, 3 Mar 2026, Reviewer &lt;reviewer@example.com&gt; wrote:</div>
+<blockquote type="cite" class="gmail_quote">
+<p>Please review the notes.</p><div>On Mon, 2 Mar 2026, Author &lt;author@example.com&gt; wrote:</div>
+<blockquote><p>---------- Forwarded Message ----------<br>
+From: Archive <a href="//contacts.example/entry?id=17">archive@example.com</a><br>
+To: Team <a href="//contacts.example/entry?id=42">team@example.com</a><br>Subject: Meeting notes</p>
+<blockquote><p>See the <a href="https://docs.example/notes_(final)"><b>minutes</b></a>.</p><p>Last archived line.</p></blockquote>
+</blockquote></blockquote>
+--alternative-review--

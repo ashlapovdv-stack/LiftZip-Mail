@@ -314,6 +314,26 @@ class ReaderDeviceTest {
         assertEquals(0,matches(view,url))
         assertEquals(1,matches(view,"Подтвердил"))
     }
+    @Test fun sentForwardWithOptionalLinkTargetsOpensFoldedAndExpandsInPlace() {
+        val assets = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().context.assets
+        val mime = assets.open("forwarded-link-targets.eml").use {
+            MimeReader().read(jakarta.mail.internet.MimeMessage(jakarta.mail.Session.getInstance(java.util.Properties()), it))
+        }
+        val cached = message.copy(id = "sent-forward-links", uid = 42, validity = 7, localFolder = "sent",
+            contentCached = true, body = mime.text, htmlBody = mime.html)
+        rule.setContent { MailTheme { reader(cached) } }
+        val view = loaded()
+        val toggle = NativeHistoryControl(rule, "Предыдущие сообщения: 2")
+        val oldest = "Last archived line."
+        assertEquals(1, matches(view, "Approved today."))
+        assertEquals(0, matches(view, oldest))
+        changeHistory(view, toggle, true, ::tapPaintedHistoryCapsule)
+        assertEquals(1, matches(view, "archive@example.com"))
+        assertEquals(1, matches(view, oldest))
+        changeHistory(view, toggle, false, ::tapPaintedHistoryCapsule)
+        assertEquals(0, matches(view, oldest))
+        assertEquals(1, matches(view, "Approved today."))
+    }
     @Test fun longHtmlCitationSharesScrollingAndRevealsItsFinalLine() {
         val header="On 7 Nov 2026, sender@example.com wrote:"
         val old=(1..32).joinToString("\n"){"Строка цитаты $it"}+"\nПоследняя строка цитаты"

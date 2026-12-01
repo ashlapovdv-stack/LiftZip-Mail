@@ -373,10 +373,8 @@ object HtmlMail {
             // and depth. Space differences need an actual inline markup boundary.
             val structured=conversation.quotedBody?.let{plain->
                 val expected=QuoteStructure.plain(plain,::attributionHeader)
-                expected.isNotEmpty() && listOf(false,true).any{targets->
-                    QuoteStructure.matchesWithInlineSpacing(expected,
-                        QuoteStructure.html(boundary,::attributionHeader,QuoteStructure::boundary,targets))
-                }
+                expected.isNotEmpty() && QuoteStructure.matches(expected,
+                    QuoteStructure.html(boundary,::attributionHeader,QuoteStructure::boundary))
             }==true && attributionMatches(units.first())
             // Some providers flatten nested HTML citations and use *emphasis* in the
             // independent plain alternative. Accept only the complete matching text,
@@ -392,7 +390,8 @@ object HtmlMail {
                     runs.isNotEmpty() && runs.all{it.depth==0} &&
                         presentationText(plain)==presentationText(visibleBody)
                 }==true
-            val presentation=attribution!=null && attributionMatches(units.first()) &&
+            val presentation=!single && !completeChain && !structured && !flattenedProvider &&
+                attribution!=null && attributionMatches(units.first()) &&
                 conversation.quotedBody?.let{plain->QuotePresentation.matches(plain,boundary,::attributionHeader,QuoteStructure::boundary)}==true
             // A subsequent reply can wrap a provider message whose own plain
             // alternative had already flattened document blockquotes. Corroborate
