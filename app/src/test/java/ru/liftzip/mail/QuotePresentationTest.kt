@@ -50,6 +50,32 @@ class QuotePresentationTest {
         assertTrue(analyze("*Первое*\n> *Второе*",html).separateHistory)
         assertFalse(analyze("*Первое*\n*Второе*",html).separateHistory)
     }
+    @Test fun inlineMarkupBoundariesCanAccountForSpacesInEitherMimeAlternative() {
+        val url="https://example.com/catalog"
+        val examples=listOf(
+            "【目录】<a href='$url'>$url</a>Код" to "【目录】 $url Код",
+            "Номер<b>AB-42</b>готов" to "Номер AB-42 готов",
+            "ID<span>42</span>Received" to "ID\n42 Received",
+            "Номер <em>AB-42</em> готов" to "НомерAB-42готов",
+            "Модель<span>【样品】</span><a href='$url'>$url</a>" to "Модель 【样品】\u202f$url"
+        )
+        for((html,plain) in examples) {
+            val result=analyze(plain,"<p>$html</p>")
+            assertTrue("Presentation spaces should be corroborated: ${result.reason}",result.separateHistory)
+            assertEquals("Ответ",Jsoup.parse(result.currentHtml).text())
+        }
+    }
+    @Test fun inlineWhitespaceEvidenceCannotHideDifferentWordsLinksOrQuoteDepth() {
+        val url="https://example.com/catalog"
+        val html="<p>Сумма 12 34</p><blockquote><p>【目录】<a href='$url'>$url</a></p></blockquote>"
+        val plain="Сумма 12 34\n> 【目录】 $url"
+        assertTrue(analyze(plain,html).separateHistory)
+        for(altered in listOf(plain.replace("12 34","1234"),plain+"\n> Дополнение",
+            plain.replace(url,"https://example.com/other"),plain.replace("\n> ","\n"))) {
+            assertFalse(analyze(altered,html).separateHistory)
+        }
+        assertFalse(analyze("Номер AB 12 【目录】 $url","<p>Номер AB12 【目录】<a href='$url'>$url</a></p>").separateHistory)
+    }
     private val firstHeader="On Mon, 9 Nov 2026, Original <original@example.com> wrote:"
     private val secondHeader="On Tue, 10 Nov 2026, Reply <reply@example.com> wrote:"
     private val originalPlain="*Текст исходного письма*\nЦитата документа\nВложенная цитата документа"

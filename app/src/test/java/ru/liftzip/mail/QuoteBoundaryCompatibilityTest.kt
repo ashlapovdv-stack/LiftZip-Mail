@@ -2,7 +2,9 @@ package ru.liftzip.mail
 
 import jakarta.mail.Session
 import jakarta.mail.Multipart
+import jakarta.mail.internet.MimeBodyPart
 import jakarta.mail.internet.MimeMessage
+import jakarta.mail.internet.MimeMultipart
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.junit.Assert.*
@@ -61,6 +63,41 @@ class QuoteBoundaryCompatibilityTest {
         val result=analyze(replyPlain,html)
         assertTrue(result.reason.toString(),result.separateHistory)
         assertEquals("Цена согласована",Jsoup.parse(result.currentHtml).text())
+    }
+
+    @Test fun savedSentReplyWithAnAdjacentInlineLinkFoldsTheCompleteNestedMimeHistory() {
+        val outer="On Tue, 10 Mar 2026 12:00:00 +0300, Reviewer <reviewer@example.com> wrote:"
+        val inner="понедельник, 9 марта 2026\u202fг. в 9:15 +03:00 от Author <author@example.com>:"
+        val url="https://example.com/catalog?id=42"
+        val plain="Подтвердил\n\n$outer\n\n> Смета согласована\n> \n> $inner\n> \n> > \n> > 1.\n"+
+            "> > Каталог: 【目录】 $url REF-42\n> > 「样品」\n> > \n> > Количество: 2"
+        val html="<div>Подтвердил</div><div class='gmail_attr'>${ComposeContent.escaped(outer)}</div>"+
+            "<blockquote class='gmail_quote' type='cite' style='border-left:2px solid purple'>"+
+            "<div><div>Смета согласована</div><div><br></div><div><br><br><br></div><br><br>"+
+            "${ComposeContent.escaped(inner)}<br><div><blockquote style='border-left:1px solid blue'>"+
+            "<div><p>1.<br>Каталог: 【目录】<a href='$url'>$url</a> REF-42 「样品」</p>"+
+            "<p>Количество: 2</p></div></blockquote></div></div></blockquote>"
+        val message=MimeMessage(session).apply{
+            setContent(MimeMultipart("alternative").apply{
+                addBodyPart(MimeBodyPart().apply{setText(plain,"UTF-8")})
+                addBodyPart(MimeBodyPart().apply{setContent(html,"text/html; charset=UTF-8")})
+            })
+            saveChanges()
+        }
+        val raw=ByteArrayOutputStream().also{message.writeTo(it)}.toByteArray()
+        val decoded=MimeReader().read(MimeMessage(session,raw.inputStream()))
+        val (parsed,history)=ReaderAnalysisCache().prepare(ReaderAnalysisCache.Key("saved-sent",decoded.text,decoded.html,1))
+        assertTrue(history.reason.toString(),history.separateHistory)
+        assertEquals(2,parsed.messages.size)
+        assertEquals("Подтвердил",Jsoup.parse(history.currentHtml).text())
+        for(expanded in listOf(false,true)) {
+            val page=Jsoup.parse(UnifiedReaderDocument.assemble(history.currentHtml,history.quotedHtml,expanded,2))
+            val quote=page.getElementById(UnifiedReaderDocument.HISTORY_ID)!!
+            assertEquals(!expanded,quote.attr("style").contains("display:none"))
+            assertEquals(url,quote.selectFirst("a[href]")!!.attr("href"))
+            assertEquals(2,quote.select("blockquote").size)
+            assertTrue(quote.text().contains("Количество: 2"))
+        }
     }
 
     @Test fun outgoingReplyContainsItsAttributionAndWholeHistoryInOneActualCitation() {
