@@ -1,7 +1,9 @@
 package ru.liftzip.mail
 
 import jakarta.mail.Session
+import jakarta.mail.Multipart
 import jakarta.mail.internet.MimeMessage
+import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.junit.Assert.*
 import org.junit.Test
@@ -54,6 +56,13 @@ class QuoteBoundaryCompatibilityTest {
         assertEquals(2,Jsoup.parse(nested.quotedHtml).select("blockquote").size)
     }
 
+    @Test fun aLayoutBorderDoesNotMaskTheActualProviderCitation() {
+        val html="<div style='border-left:3px solid green'>$replyHtml</div>"
+        val result=analyze(replyPlain,html)
+        assertTrue(result.reason.toString(),result.separateHistory)
+        assertEquals("Цена согласована",Jsoup.parse(result.currentHtml).text())
+    }
+
     @Test fun outgoingReplyContainsItsAttributionAndWholeHistoryInOneActualCitation() {
         var source=MailItem("source","a",sender="Коллега",senderEmail="colleague@example.com",recipients=account.email,
             subject="Заказ",body=replyPlain,date=1_800_000_000_000L,htmlBody=replyHtml,
@@ -94,5 +103,41 @@ class QuoteBoundaryCompatibilityTest {
             assertFalse(rendered.plain.lines().contains("> > Исходный заказ"))
             assertTrue(analyze(rendered.plain,rendered.html).separateHistory)
         }
+    }
+
+    @Test fun previouslySavedReplyDraftKeepsItsStructuredEditorState() {
+        val source=MailItem("source","a",sender="Коллега",senderEmail="colleague@example.com",recipients=account.email,
+            subject="Заказ",body=replyPlain,date=1_800_000_000_000L,htmlBody=replyHtml)
+        val draft=ComposeDraft(id="existing",accountId="a",to="colleague@example.com",subject="Re: Заказ",
+            body="Передал",quote=ComposeContent.quote(source,"reply"))
+        val message=mime.build(session,account,draft,MimePurpose.DRAFT,1).message
+        val mixed=message.content as Multipart
+        val alternatives=mixed.getBodyPart(0).content as Multipart
+        val legacy=Jsoup.parse(ComposeContent.render(draft).html)
+        legacy.outputSettings().prettyPrint(false)
+        val quote=legacy.selectFirst("blockquote.gmail_quote")!!
+        quote.children().firstOrNull()?.takeIf{it.hasClass("gmail_attr")}?.let{quote.before(it)}
+        alternatives.getBodyPart(1).setContent(legacy.outerHtml(),"text/html; charset=UTF-8")
+        message.setContent(mixed)
+        message.saveChanges()
+        val decoded=MimeReader().read(MimeMessage(session,ByteArrayOutputStream().also{message.writeTo(it)}.toByteArray().inputStream()))
+        assertEquals(draft.quote,decoded.composer?.quote)
+        assertEquals(draft.body,decoded.composer?.text)
+    }
+
+    @Test fun pastedHistoryInAnExistingDraftCanRecoverItsOldPlainProjection() {
+        val grouped="<p>Ответ</p><div class='gmail_quote'><div class='gmail_attr'>${ComposeContent.escaped(oldHeader)}</div><blockquote>$oldHtml</blockquote></div>"
+        val draft=ComposerHtml.replace(ComposeDraft(id="pasted",accountId="a",to="colleague@example.com",subject="Заказ"),grouped)
+        val oldPlain="Ответ\n> $oldHeader\n> > Исходный заказ\n> > Каталог (https://example.com/item)"
+        val message=mime.build(session,account,draft,MimePurpose.DRAFT,1).message
+        val mixed=message.content as Multipart
+        val alternatives=mixed.getBodyPart(0).content as Multipart
+        alternatives.getBodyPart(0).setText(oldPlain,"UTF-8")
+        val metadata=JSONObject(ComposeCodec.draftMetadata(draft)).put("text",oldPlain).toString()
+        mixed.getBodyPart(1).setContent(metadata,"${ComposeCodec.MIME}; charset=UTF-8")
+        message.setContent(mixed)
+        message.saveChanges()
+        val decoded=MimeReader().read(MimeMessage(session,ByteArrayOutputStream().also{message.writeTo(it)}.toByteArray().inputStream()))
+        assertEquals(draft.bodyHtml,decoded.composer?.bodyHtml)
     }
 }

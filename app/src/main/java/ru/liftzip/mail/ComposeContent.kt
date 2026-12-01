@@ -5,6 +5,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
 
 /** null on an old cache row means unknown; an empty value means fetched but absent. */
 data class MessageHeaders(val messageId: String="",val replyTo: String="",val inReplyTo: String="",val references: List<String> = emptyList()): Serializable
@@ -36,7 +37,8 @@ object ComposeContent {
         val author=d.bodyHtml?.let(ComposerHtml::plain)?:d.body
         return if(quote==null)author else if(quote.kind=="draft")listOf(author,quote.plain).filter{it.isNotBlank()}.joinToString("\n\n") else listOf(author,quote.attribution(),quote.plain.lineSequence().joinToString("\n"){"> $it"}).filter{it.isNotBlank()}.joinToString("\n\n")
     }
-    fun render(d: ComposeDraft): ComposedBody {
+    fun render(d: ComposeDraft): ComposedBody = render(d,legacyReplyLayout=false)
+    internal fun render(d: ComposeDraft,legacyReplyLayout: Boolean): ComposedBody {
         val quote=d.quote?.takeIf{d.quoteIncluded}
         val plain=plain(d)
         val doc=Jsoup.parseBodyFragment("")
@@ -45,11 +47,13 @@ object ComposeContent {
         val inlineIds=linkedMapOf<String,String>()
         if(quote!=null) {
             val block=if(quote.kind=="draft")doc.body().appendElement("div") else {
-                val header=doc.body().appendElement("div").attr("class","gmail_attr")
-                header.html(escaped(quote.attribution()).replace("\n","<br>"))
+                val contained=quote.kind=="reply" && !legacyReplyLayout
+                val header=Element("div").attr("class","gmail_attr").html(escaped(quote.attribution()).replace("\n","<br>"))
+                if(!contained)doc.body().appendChild(header)
                 doc.body().appendElement("blockquote").attr("class","gmail_quote").attr("type","cite").attr("style","border-left:2px solid #a58ac7;margin:8px 0 8px 8px;padding-left:10px")
+                    .also{if(contained)it.appendChild(header)}
             }
-            block.html(if(quote.html.isNotBlank())safeQuoteHtml(quote.html)else escaped(quote.plain).replace("\n","<br>"))
+            block.append(if(quote.html.isNotBlank())safeQuoteHtml(quote.html)else escaped(quote.plain).replace("\n","<br>"))
         }
         doc.body().select("img[src]").forEach { image->
             val src=image.attr("src")

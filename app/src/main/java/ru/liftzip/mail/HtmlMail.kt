@@ -214,13 +214,6 @@ object HtmlMail {
     // Link targets stay in the visible plain projection, but are not corroboration
     // evidence: an independent MIME plain alternative need not repeat anchor URLs.
     private fun historyText(source: String)=visibleText(source)
-    private fun cssQuoteBoundary(element: Element): Boolean=element.attr("style").split(';').any{declaration->
-        val parts=declaration.split(':',limit=2)
-        parts.size==2 && parts[0].trim().lowercase() in setOf("border-left","border-inline-start") &&
-            parts[1].trim().isNotEmpty() && !parts[1].trim().equals("none",true)
-    }
-    private fun genericQuoteBoundary(element: Element): Boolean=element.normalName()=="blockquote" ||
-        element.attr("type").equals("cite",true) || cssQuoteBoundary(element)
     private fun emptyFormattingSeparator(element: Element): Boolean {
         if(element.normalName()=="br")return true
         if(element.normalName() !in setOf("div","p","span"))return false
@@ -304,27 +297,40 @@ object HtmlMail {
         if(html.isBlank())return HistoryAnalysis(html,conversation.messages.isNotEmpty(),HistoryReason.NO_HTML)
         if(conversation.messages.isEmpty())return keep(HistoryReason.NO_PLAIN_HISTORY)
         val doc=Jsoup.parse(html)
-        val providers=doc.select(".gmail_quote,.yahoo_quoted,.protonmail_quote").toList()
-        val providerRoots=providers.filter{candidate->candidate.parents().none{it in providers}}
-        if(providerRoots.size>1)return keep(HistoryReason.MULTIPLE_PROVIDER_BOUNDARIES)
-        val candidates=if(providerRoots.isNotEmpty())providerRoots else
-            doc.select("blockquote,[type=cite],[style]").toList().filter{genericQuoteBoundary(it)}.filter{candidate->
-                candidate.parents().none{genericQuoteBoundary(it)}
-            }
-        for(boundary in candidates.asReversed()) {
-            if(contentAfter(doc.body(),boundary))continue
-            val preceding=precedingAttribution(boundary)
+        // A provider marker can be nested inside another client's ordinary citation.
+        // Consider the outermost boundaries across both forms before matching the text.
+        val markers=doc.select("${QuoteStructure.PROVIDER_SELECTOR},blockquote,[type=cite],[style]").toList().filter(QuoteStructure::boundary)
+        val roots=markers.filter{candidate->candidate.parents().none(QuoteStructure::boundary)}
+        val providerBranches=roots.count{QuoteStructure.providerBoundary(it) || it.select(QuoteStructure.PROVIDER_SELECTOR).isNotEmpty()}
+        if(providerBranches>1)return keep(HistoryReason.MULTIPLE_PROVIDER_BOUNDARIES)
+        val providerRoots=markers.filter(QuoteStructure::providerBoundary)
+            .filter{candidate->candidate.parents().none(QuoteStructure::providerBoundary)}
+        // A CSS border can also be ordinary page decoration. Retain the provider
+        // candidate inside such a wrapper, but never fall back to a partial citation
+        // inside an enclosing quote that has its own recognized attribution.
+        val candidates=roots.asReversed()+listOfNotNull(providerRoots.singleOrNull()?.takeIf{it !in roots})
+        val attributedContainers=mutableSetOf<Element>()
+        for(candidate in candidates) {
+            if(candidate.parents().any{it in attributedContainers})continue
+            if(contentAfter(doc.body(),candidate))continue
+            val provider=QuoteStructure.providerBoundary(candidate)
+            val enclosed=QuoteStructure.enclosedAttribution(candidate)
+            val boundary=QuoteStructure.groupedBody(candidate)?:if(enclosed!=null)candidate.clone().also{
+                QuoteStructure.enclosedAttribution(it)?.remove()
+            }else candidate
+            val preceding=enclosed?.let{AttributionNodes(listOf(it))}?:precedingAttribution(candidate)
             val precedingText=preceding?.let{historyText(it.html)}.orEmpty()
             val units=conversation.messages
             var attribution=preceding?.takeIf{
-                boundary.hasClass("gmail_quote") && it.singleElement?.hasClass("gmail_attr")==true || attributionHeader(precedingText) ||
+                candidate.hasClass("gmail_quote") && it.singleElement?.hasClass("gmail_attr")==true || attributionHeader(precedingText) ||
                     it.singleElement?.let{element->senderLinkAttribution(element,units.first())}==true
             }
-            var historyBoundary=boundary
+            if(enclosed!=null && attribution==null){attributedContainers+=candidate;continue}
+            var historyBoundary=candidate
             // A mail editor can put the attribution before a wrapper that contains
             // only the quote. Cross that wrapper only when the header agrees with MIME.
             if(attribution==null) {
-                var child=boundary
+                var child=candidate
                 for(level in 0 until 4) {
                     val parent=child.parent()?:break
                     if(parent.normalName() !in setOf("div","section") || parent.children().singleOrNull()!==child ||
@@ -341,7 +347,10 @@ object HtmlMail {
                     child=parent
                 }
             }
-            val bodies=setOf(normalizedHistoryText(historyText(boundary.outerHtml())),normalizedHistoryText(text(boundary.outerHtml())))
+            val visibleBody=historyText(boundary.outerHtml())
+            val headerInBody=attribution==null && attributionHeader(visibleBody.lineSequence().firstOrNull().orEmpty())
+            if(attribution!=null || headerInBody)attributedContainers+=candidate
+            val bodies=setOf(normalizedHistoryText(visibleBody),normalizedHistoryText(text(boundary.outerHtml())))
             val attributed=attribution?.let{setOf(normalizedAttribution(historyText(it.html)),normalizedAttribution(text(it.html)))}
             fun attributionMatches(message: QuotedMessage): Boolean {
                 val element=attribution?:return true
@@ -365,9 +374,7 @@ object HtmlMail {
             val structured=conversation.quotedBody?.let{plain->
                 val expected=QuoteStructure.plain(plain,::attributionHeader)
                 expected.isNotEmpty() && listOf(false,true).any{targets->
-                    QuoteStructure.html(boundary,::attributionHeader,{element->
-                        genericQuoteBoundary(element) || element.hasClass("gmail_quote") || element.hasClass("yahoo_quoted") || element.hasClass("protonmail_quote")
-                    },targets)==expected
+                    QuoteStructure.html(boundary,::attributionHeader,QuoteStructure::boundary,targets)==expected
                 }
             }==true && attributionMatches(units.first())
             // Some providers flatten nested HTML citations and use *emphasis* in the
@@ -378,22 +385,20 @@ object HtmlMail {
                 val emphasis=Regex("(?<![\\p{L}\\p{N}])([*_]{1,2})(\\S(?:.*?\\S)?)\\1(?![\\p{L}\\p{N}])")
                 return normalizedHistoryText(emphasis.replace(lines){it.groupValues[2]})
             }
-            val flattenedProvider=boundary in providerRoots && attribution!=null && attributionMatches(units.first()) &&
+            val flattenedProvider=provider && attribution!=null && attributionMatches(units.first()) &&
                 conversation.quotedBody?.let{plain->
                     val runs=QuoteStructure.plain(plain,::attributionHeader)
                     runs.isNotEmpty() && runs.all{it.depth==0} &&
-                        presentationText(plain)==presentationText(historyText(boundary.outerHtml()))
+                        presentationText(plain)==presentationText(visibleBody)
                 }==true
             val presentation=attribution!=null && attributionMatches(units.first()) &&
-                conversation.quotedBody?.let{plain->QuotePresentation.matches(plain,boundary,::attributionHeader){element->
-                    genericQuoteBoundary(element) || element.hasClass("gmail_quote") || element.hasClass("yahoo_quoted") || element.hasClass("protonmail_quote")
-                }}==true
+                conversation.quotedBody?.let{plain->QuotePresentation.matches(plain,boundary,::attributionHeader,QuoteStructure::boundary)}==true
             // A subsequent reply can wrap a provider message whose own plain
             // alternative had already flattened document blockquotes. Corroborate
             // that older message with the same rules, then verify the remaining
             // current segment independently. Never flatten the entire outer chain.
             val nestedProvider=!single && !completeChain && !structured && !flattenedProvider && !presentation &&
-                nesting<12 && units.size>1 && boundary in providerRoots &&
+                nesting<12 && units.size>1 && provider &&
                 attribution!=null && attributionMatches(units.first()) &&
                 conversation.quotedBody?.let{plain->
                     val nestedConversation=ConversationText.parse(plain)
@@ -414,21 +419,21 @@ object HtmlMail {
                 (single || completeChain || structured || flattenedProvider || nestedProvider || presentation)
             if(!imageOnly && !matchingText)continue
             // Generic citations need an attribution, not merely identical quoted words.
-            if(providers.isEmpty() && attribution==null &&
-                !attributionHeader(historyText(boundary.outerHtml()).lineSequence().firstOrNull().orEmpty()))continue
+            if(!provider && attribution==null && !headerInBody)continue
             val shortened=doc.clone()
             val path=doc.getAllElements().indexOf(historyBoundary)
-            val attributionPaths=attribution?.nodes?.map{nodePath(doc,it)}.orEmpty()
+            val attributionPaths=if(enclosed!=null)emptyList()else attribution?.nodes?.map{nodePath(doc,it)}.orEmpty()
             val nodes=shortened.getAllElements().toList()
             val attributionNodes=attributionPaths.map{path->resolveNode(shortened,path)}
             attributionNodes.forEach{it.remove()};nodes[path].remove()
             if(text(shortened.outerHtml()).isBlank())return keep(HistoryReason.EMPTY_CURRENT)
-            val richHistory=attribution?.html.orEmpty()+historyBoundary.outerHtml()
+            val richHistory=(if(enclosed!=null)""else attribution?.html.orEmpty())+historyBoundary.outerHtml()
             // Preserve scoped stylesheet rules for the independently rendered citation.
             val styles=doc.select("style").joinToString(""){it.outerHtml()}
             return HistoryAnalysis(shortened.outerHtml(),true,HistoryReason.SEPARATED,styles+richHistory)
         }
         if(candidates.isEmpty())return keep(HistoryReason.NO_PROVIDER_BOUNDARY)
+        if(providerRoots.size>1)return keep(HistoryReason.MULTIPLE_PROVIDER_BOUNDARIES)
         if(candidates.any{contentAfter(doc.body(),it)})return keep(HistoryReason.TRAILING_CONTENT)
         return keep(if(candidates.isEmpty())HistoryReason.NO_PROVIDER_BOUNDARY else HistoryReason.PLAIN_HISTORY_MISMATCH)
     }

@@ -66,7 +66,7 @@ object ComposerHtml {
         val safe=clean(html)
         val doc=Jsoup.parseBodyFragment(safe)
         fun quote(element: Element)=element.normalName()=="blockquote" || element.attr("type").equals("cite",true) ||
-            element.classNames().any{it in setOf("gmail_quote","yahoo_quoted","protonmail_quote")}
+            QuoteStructure.providerBoundary(element)
         if(doc.body().getAllElements().none(::quote))return HtmlMail.text(safe)
         doc.select("a[href]").forEach{a->HtmlMail.link(a.attr("href"))?.let{url->if(a.text().trim()!=url)a.appendText(" ($url)")}}
         val lines=mutableListOf<String>();val line=StringBuilder();var depth=0
@@ -75,7 +75,8 @@ object ComposerHtml {
             override fun head(node: Node,level: Int) {
                 if(node is TextNode)line.append(node.text())
                 if(node is Element) {
-                    if(quote(node)){flush();depth++}
+                    val change=QuoteStructure.depthChange(node,doc.body(),::quote)
+                    if(change!=0){flush();depth+=change}
                     if(node.isBlock || node.normalName()=="br")flush()
                     if(node.normalName() in setOf("td","th"))line.append(' ')
                 }
@@ -83,7 +84,8 @@ object ComposerHtml {
             override fun tail(node: Node,level: Int) {
                 if(node is Element) {
                     if(node.isBlock)flush()
-                    if(quote(node)){flush();depth--}
+                    val change=QuoteStructure.depthChange(node,doc.body(),::quote)
+                    if(change!=0){flush();depth-=change}
                 }
             }
         },doc.body())

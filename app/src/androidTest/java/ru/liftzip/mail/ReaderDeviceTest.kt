@@ -271,6 +271,27 @@ class ReaderDeviceTest {
         changeHistory(view,toggle,false,::tapPaintedHistoryCapsule)
         assertEquals(0,matches(view,"Вложенная цитата"))
     }
+    @Test fun mixedClientReplyHidesAllEarlierAttributionsAndContentOnOpening() {
+        val older="On Fri, 27 Nov 2026, Customer <customer@example.com> wrote:"
+        val recent="понедельник, 30 ноября 2026 г. в 10:30 +09:00 от Коллега <colleague@example.com>:"
+        val source=message.copy(sender="Supplier",senderEmail="supplier@example.com",body="Стоимость подтверждена\n\n$recent\n> Заказ принят\n> $older\n> > Исходный запрос",
+            htmlBody="<p>Стоимость подтверждена</p><div>${ComposeContent.escaped(recent)}</div>"+
+                "<blockquote style='border-left:1px solid blue'><p>Заказ принят</p>"+
+                "<div class='gmail_attr'>${ComposeContent.escaped(older)}</div><blockquote class='gmail_quote'><b>Исходный запрос</b></blockquote></blockquote>")
+        val outgoing=ComposeContent.render(ComposeDraft(accountId="a",body="Передал",quote=ComposeContent.quote(source,"reply")))
+        rule.setContent{MailTheme{reader(message.copy(id="mixed-client-reply",body=outgoing.plain,htmlBody=outgoing.html))}}
+        val view=loaded()
+        val toggle=NativeHistoryControl(rule,"Предыдущие сообщения: 3")
+        val historyText=listOf("supplier@example.com","colleague@example.com","customer@example.com","Стоимость подтверждена","Исходный запрос")
+        assertEquals(1,matches(view,"Передал"))
+        historyText.forEach{assertEquals(0,matches(view,it))}
+        changeHistory(view,toggle,true,::tapPaintedHistoryCapsule)
+        historyText.forEach{assertEquals(1,matches(view,it))}
+        assertSame(view,unifiedHistoryView())
+        changeHistory(view,toggle,false,::tapPaintedHistoryCapsule)
+        historyText.forEach{assertEquals(0,matches(view,it))}
+        assertEquals(1,matches(view,"Передал"))
+    }
     @Test fun longHtmlCitationSharesScrollingAndRevealsItsFinalLine() {
         val header="On 7 Nov 2026, sender@example.com wrote:"
         val old=(1..32).joinToString("\n"){"Строка цитаты $it"}+"\nПоследняя строка цитаты"
