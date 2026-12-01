@@ -16,6 +16,8 @@ object MailContent {
     fun matches(message: MailItem,terms: List<String>): Boolean =
         matchesFields(terms,message.sender,message.senderEmail,message.subject,message.body,message.recipients,message.cc,message.bcc)
 
+    internal fun searchTerms(query: String) = query.lowercase().trim().split(whitespace).filter(String::isNotBlank).distinct()
+
     internal fun searchText(vararg fields: String)=fields.joinToString(" ").lowercase()
 
     internal fun matchesFields(terms: List<String>,vararg fields: String): Boolean {

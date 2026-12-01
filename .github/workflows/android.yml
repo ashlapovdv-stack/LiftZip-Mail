@@ -112,7 +112,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: LiftZip-Mail-debug
-          run-id: 46595215329
+          run-id: 46600912703
           github-token: ${{ github.token }}
           path: upgrade-baseline
       - name: Free runner space for the Android userdata image
@@ -141,6 +141,9 @@ jobs:
             adb shell run-as ru.liftzip.mail ls files/upgrade-probe > upgrade-check.txt
             adb shell dumpsys package ru.liftzip.mail | sed 's/^[[:space:]]*//' | grep -Fx "versionName=$(python3 -c 'import json; print(json.load(open("app/build/outputs/apk/debug/output-metadata.json"))["elements"][0]["versionName"])')" >> upgrade-check.txt
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -e class 'ru.liftzip.mail.ServerMailboxSearchDeviceTest,ru.liftzip.mail.MailScreensDeviceTest#inboxSearchShowsSentAndServerOnlyResultsAndClearingRestoresInbox' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mailbox-search-check.txt
+            cat mailbox-search-check.txt
+            grep -Fx 'OK (2 tests)' mailbox-search-check.txt
             adb shell am instrument -w -e class ru.liftzip.mail.BackgroundJournalDeviceTest ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > background-journal-check.txt
             cat background-journal-check.txt
             grep -Eq '^OK \([0-9]+ tests?\)' background-journal-check.txt
@@ -155,6 +158,7 @@ jobs:
           name: device-test-reports
           path: |
             upgrade-check.txt
+            mailbox-search-check.txt
             background-journal-check.txt
             background-network-check.txt
             device-timeout.txt

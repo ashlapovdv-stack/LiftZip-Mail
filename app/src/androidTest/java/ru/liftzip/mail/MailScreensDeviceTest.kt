@@ -31,6 +31,30 @@ class MailScreensDeviceTest {
         rule.waitForIdle()
     }
     private fun screenshot(name: String)=saveDeviceScreenshot(rule,name)
+    @Test fun inboxSearchShowsSentAndServerOnlyResultsAndClearingRestoresInbox() {
+        val model = state()
+        val sent = model.messages[0].copy(id="sent", localFolder="remote-sent", remoteFolder="Sent", subject="Sent part")
+        val incoming = model.messages[1].copy(id="in", body="", contentCached=false, subject="Server part")
+        val other = sent.copy(id="private", accountId="b", subject="Other account")
+        val visible = model.copy(messages=listOf(sent, incoming, other), accounts=model.accounts+account.copy(id="b"))
+        var opened = ""
+        rule.setContent {
+            var query by remember { mutableStateOf("") }
+            val results = visible.copy(searchQuery=query, searchAccountId="a", searchIds=setOf("sent","private"), serverSearchIds=setOf("in"))
+            MailTheme { InboxScreen(results,"a",MailFolder.INBOX,null,remember { InboxMemory() },onAccount={},onEnable={_,_->},
+                onFolder={},onServerFolder={},onQueue={},onAdd={},onExit={},onNoticeAnchor={},onSettings={},onDelivery={},
+                onRefresh={},onCompose={},onStar={},onMarkRead={_,_,_->},onDelete={_,_->},onSearch={query=it},onOpen={opened=it.id}) }
+        }
+        rule.onNodeWithText("Поиск писем").performTextInput("ab123")
+        rule.onNodeWithTag("mail-row:sent").assertIsDisplayed()
+        rule.onNodeWithTag("mail-row:in").assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals("in", opened) }
+        rule.onNodeWithTag("mail-row:private").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Очистить поиск").performClick()
+        rule.onNodeWithTag("mail-row:sent").assertDoesNotExist()
+        rule.onNodeWithTag("mail-row:in").assertIsDisplayed()
+    }
+
     @Test fun mailboxMenusAndUnreadCountsRemainAccessible() {
         screen();rule.onNodeWithContentDescription("Непрочитанные").assertIsDisplayed()
         screenshot("inbox")

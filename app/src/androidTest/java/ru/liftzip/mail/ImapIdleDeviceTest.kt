@@ -55,7 +55,10 @@ class ImapIdleDeviceTest {
     }
 }
 
-private class LocalImapPeer(private val idle: Boolean=true): Closeable {
+internal class LocalImapPeer(
+    private val idle: Boolean = true,
+    private val onCommand: ((String, (String) -> Unit) -> Boolean)? = null
+): Closeable {
     private val executor=Executors.newCachedThreadPool()
     private val writers=CopyOnWriteArrayList<BufferedWriter>()
     private val sockets=CopyOnWriteArrayList<Socket>()
@@ -94,6 +97,7 @@ private class LocalImapPeer(private val idle: Boolean=true): Closeable {
                     val line=input.readLine()?:break
                     if(line=="DONE") {write(out,"${idleTag.orEmpty()} OK idle completed");idleTag=null;continue}
                     val tag=line.substringBefore(' ');val command=line.substringAfter(' ').substringBefore(' ').uppercase()
+                    if (onCommand?.invoke(line) { reply -> write(out, reply) } == true) continue
                     when(command) {
                         "CAPABILITY"->{write(out,"* CAPABILITY $caps");write(out,"$tag OK capability")}
                         "AUTHENTICATE"->{if(line.trim().split(' ').size<4){write(out,"+ ");input.readLine()};write(out,"$tag OK authenticated")}

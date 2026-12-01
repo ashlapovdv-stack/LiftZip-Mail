@@ -17,6 +17,8 @@ data class UiState(val loaded: Boolean=false,val accounts: List<MailAccount> = e
     val poll: PollSettings=PollSettings(),val historyDownload: HistoryDownload=HistoryDownload(),val checks: Map<String,SyncCheck> = emptyMap(),val historyWork: HistoryWorkState=HistoryWorkState.UNKNOWN,
     val background: BackgroundCheck=BackgroundCheck(),val backgroundRuntime: BackgroundRuntime=BackgroundRuntime(),val notificationAccess: NotificationAccess=NotificationAccess(),val bodyCache: BodyCacheStatus=BodyCacheStatus(),
     val opened: MailItem?=null,val searchQuery: String="",val searchIds: Set<String> = emptySet(),val searching: Boolean=false,
+    val searchAccountId: String? = null, val searchScope: MailFolder = MailFolder.INBOX, val serverSearchIds: Set<String> = emptySet(), val serverSearching: Boolean = false,
+    val searchIssue: String? = null, val moreSearchResults: Boolean = false,
     val refreshing: Boolean=false,val unreadRefreshing: Boolean=false,val busy: Boolean=false,val notice: ServiceNotice?=null,
     val forwarding: Map<String,ForwardPlan> = emptyMap(),val attachmentBusy: Set<String> = emptySet(),val autoHidePanels: Boolean=true,val folders: List<ServerFolder> = emptyList(),val actions: List<MailAction> = emptyList(),val storage: StorageStatus=StorageStatus(),val fastMail: FastMailStatus=FastMailStatus(),val style: MailStyle=MailStyle.STANDARD,
     val openingError: Pair<String,String>?=null,val startupInbox: Boolean=false) {
@@ -37,7 +39,7 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
     private var folderOpening: Job?=null
     private var folderTarget: Triple<MailFolder,String?,String?>?=null
     private var folderView=Triple(MailFolder.INBOX,null as String?,null as String?)
-    private val query=MutableStateFlow("")
+    private val query = MutableStateFlow(MailboxQuery())
     private val unreadScope=MutableStateFlow(UnreadScope())
     val state=mutable.asStateFlow()
     internal val backgroundEvents=mailApp.backgroundJournal.events
@@ -69,13 +71,54 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            combine(query,repo.snapshot){q,snapshot->q to snapshot.messages.takeIf{q.isNotBlank()}}
-                .distinctUntilChanged().flowOn(Dispatchers.Default).collectLatest{(text,_)->
-                mutable.update{it.copy(searchQuery=text,searchIds=if(text==it.searchQuery)it.searchIds else emptySet(),searching=text.isNotBlank())}
-                if(text.isBlank())mutable.update{it.copy(searchIds=emptySet(),searching=false)}else {
-                    delay(200)
-                    try {val ids=repo.search(text);mutable.update{it.copy(searchIds=ids,searching=false)}}
-                    catch(e: CancellationException){throw e}catch(e: Exception){mutable.update{it.copy(searchIds=emptySet(),searching=false)};notice(friendlyError(e),error=true)}
+            val localScope = query.map { it.copy(limit=SEARCH_PAGE_SIZE, attempt=0) }.distinctUntilChanged()
+            combine(localScope, repo.snapshot) { scope, snapshot -> scope to snapshot.messages.takeIf { scope.text.isNotBlank() } }
+                .distinctUntilChanged().flowOn(Dispatchers.Default).collectLatest { (scope, _) ->
+                    if (scope.text.isBlank()) return@collectLatest
+                    try {
+                        val ids = repo.search(scope.text)
+                        mutable.update {
+                            if (it.searchQuery == scope.text && it.searchAccountId == scope.accountId && it.searchScope == scope.scope) it.copy(searchIds = ids, searching = false) else it
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        mutable.update { it.copy(searching = false) }
+                        notice(friendlyError(e), error = true)
+                    }
+                }
+        }
+        viewModelScope.launch {
+            val accounts = repo.snapshot.map { it.accounts }.distinctUntilChanged()
+            combine(query, accounts) { request, all ->
+                request to all.filter { it.enabled && (request.accountId == null || it.id == request.accountId) }
+            }.distinctUntilChanged().collectLatest { (request, targets) ->
+                if (request.text.isBlank()) return@collectLatest
+                if (query.value != request) return@collectLatest
+                mutable.update { it.copy(serverSearching = true, searchIssue = null) }
+                val confirmed = mutableSetOf<String>()
+                var hasMore = false
+                delay(450) // Debounce network requests while typing. Local matches are already visible.
+                val errors = mutableListOf<String>()
+                for (account in targets) {
+                    try {
+                        errors += repo.searchServer(request, account) { ids, more ->
+                            confirmed.addAll(ids)
+                            hasMore = hasMore || more
+                            mutable.update {
+                                if (query.value == request) it.copy(serverSearchIds = it.serverSearchIds + ids) else it
+                            }
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { errors.add(friendlyError(e)) }
+                }
+                if (query.value == request) {
+                    val issue = when {
+                        targets.isEmpty() -> "Поиск на устройстве · ящик выключен"
+                        errors.isNotEmpty() -> "Серверный поиск не завершён"
+                        else -> null
+                    }
+                    mutable.update { it.copy(serverSearching = false, searchIssue = issue, moreSearchResults = hasMore,
+                        serverSearchIds = if (errors.isEmpty()) confirmed.toSet() else it.serverSearchIds) }
                 }
             }
         }
@@ -98,7 +141,16 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
     internal suspend fun localInboxPage(accountId: String?,after: LocalInboxCursor?,limit: Int)=
         repo.localInboxPage(accountId,after,limit)
 
-    fun search(text: String){query.value=text}
+    fun search(text: String, accountId: String?, scope: MailFolder) {
+        val previous = query.value
+        if (previous.text == text && previous.accountId == accountId && previous.scope == scope) return
+        mutable.update { it.copy(searchQuery = text, searchAccountId = accountId, searchScope = scope, searchIds = emptySet(), serverSearchIds = emptySet(),
+            searching = text.isNotBlank(), serverSearching = text.isNotBlank(), searchIssue = null, moreSearchResults = false) }
+        query.value = MailboxQuery(text, accountId, scope)
+    }
+
+    fun moreSearchResults() { query.update { it.copy(limit = it.limit + SEARCH_PAGE_SIZE) } }
+    fun retrySearch() { query.update { it.copy(attempt = it.attempt + 1) } }
     fun canOpen(id: String): Boolean {
         val snapshot=repo.snapshot.value
         if(snapshot.messages.any{it.id==id && !it.pendingDelete})return true
