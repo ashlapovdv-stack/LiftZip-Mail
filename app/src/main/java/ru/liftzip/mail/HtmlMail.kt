@@ -325,7 +325,7 @@ object HtmlMail {
                 candidate.hasClass("gmail_quote") && it.singleElement?.hasClass("gmail_attr")==true || attributionHeader(precedingText) ||
                     it.singleElement?.let{element->senderLinkAttribution(element,units.first())}==true
             }
-            if(enclosed!=null && attribution==null){attributedContainers+=candidate;continue}
+            if(enclosed!=null && attribution==null){attributedContainers.add(candidate);continue}
             var historyBoundary=candidate
             // A mail editor can put the attribution before a wrapper that contains
             // only the quote. Cross that wrapper only when the header agrees with MIME.
@@ -349,7 +349,7 @@ object HtmlMail {
             }
             val visibleBody=historyText(boundary.outerHtml())
             val headerInBody=attribution==null && attributionHeader(visibleBody.lineSequence().firstOrNull().orEmpty())
-            if(attribution!=null || headerInBody)attributedContainers+=candidate
+            if(attribution!=null || headerInBody)attributedContainers.add(candidate)
             val bodies=setOf(normalizedHistoryText(visibleBody),normalizedHistoryText(text(boundary.outerHtml())))
             val attributed=attribution?.let{setOf(normalizedAttribution(historyText(it.html)),normalizedAttribution(text(it.html)))}
             fun attributionMatches(message: QuotedMessage): Boolean {
