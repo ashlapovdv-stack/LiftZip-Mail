@@ -37,7 +37,8 @@ data class MailItem(
     val htmlBody: String="", val contentVersion: Int=0,
     val answered: Boolean=false, val forwarded: Boolean=false, val responseTo: String?=null, val responseKind: String="", val cc: String="", val bcc: String="",
     val headers: MessageHeaders?=null,val composer: ComposerSnapshot?=null,
-    val notificationPreview: String=""
+    val notificationPreview: String="",
+    val searchOnly: Boolean = false
 )
 
 data class ComposeDraft(
@@ -88,18 +89,27 @@ object MailRules {
         else -> null
     }
     fun filter(messages: List<MailItem>, accountId: String?, folder: MailFolder, query: String): List<MailItem> {
-        val terms = query.lowercase().trim().split(Regex("\\s+")).filter(String::isNotBlank)
+        if (query.isNotBlank()) {
+            val terms = MailContent.searchTerms(query)
+            return searchResults(messages, accountId) { MailContent.matches(it, terms) }
+        }
         return FolderRules.display(messages).filter { m ->
             (accountId == null || m.accountId == accountId) &&
-                (when(folder) {
+                when(folder) {
                     MailFolder.STARRED -> m.starred && !FolderRules.draft(m) && !FolderRules.trash(m) && m.localFolder!="outbox"
                     MailFolder.UNREAD -> FolderRules.unread(m)
                     MailFolder.SENT -> FolderRules.sent(m)
                     MailFolder.DRAFTS -> FolderRules.draft(m)
                     else -> m.localFolder == folder.key
-                }) &&
-                MailContent.matches(m,terms)
+                }
         }.sortedByDescending { it.date }.let{if(folder in setOf(MailFolder.SENT,MailFolder.DRAFTS,MailFolder.UNREAD,MailFolder.STARRED))FolderRules.deduplicate(it,folder==MailFolder.DRAFTS)else it}
+    }
+
+    internal fun searchResults(messages: List<MailItem>, accountId: String?, matches: (MailItem) -> Boolean): List<MailItem> {
+        val visible = FolderRules.display(messages).filter {
+            (accountId == null || it.accountId == accountId) && it.localFolder != "outbox" && matches(it)
+        }
+        return FolderRules.deduplicate(visible, preferDraft = true)
     }
 }
 

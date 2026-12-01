@@ -190,7 +190,7 @@ class MailRepository(private val context: Context) {
         val a=state.value.accounts.find{it.id==id && it.enabled}?:return null
         val cached=state.value.messages.filter{it.accountId==id && SyncRules.remoteInbox(it)}
         val cursor=if(syncPrefs.contains("alert-validity:$id"))ArrivalCursor(syncPrefs.getLong("alert-validity:$id",0),syncPrefs.getLong("alert-uid:$id",0),syncPrefs.getBoolean("alert-ready:$id",false))
-            else ArrivalCursor(cached.firstOrNull()?.validity?:syncPrefs.getLong("validity:$id",0),cached.maxOfOrNull{it.uid}?:0,syncPrefs.getBoolean(id,false))
+            else ArrivalCursor(cached.firstOrNull()?.validity?:syncPrefs.getLong("validity:$id",0),cached.filterNot { it.searchOnly }.maxOfOrNull{it.uid}?:0,syncPrefs.getBoolean(id,false))
         return Request(a,coordinator.version(id),cached,flagVersions.toMap(),cursor)
     }
     private fun current(request: Request)=state.value.accounts.any{it.id==request.account.id && it.enabled} && coordinator.version(request.account.id)==request.version
@@ -234,7 +234,7 @@ class MailRepository(private val context: Context) {
             },commit={(request,_),full->
                 require(current(request)){"Ящик приостановлен или его настройки изменились."}
                 val now=state.value.messages.find{it.id==id}?:return@request null
-                val result=full.copy(unread=now.unread,starred=now.starred,localFolder=now.localFolder,answered=full.answered || now.answered,forwarded=full.forwarded || now.forwarded)
+                val result=full.copy(searchOnly=now.searchOnly,unread=now.unread,starred=now.starred,localFolder=now.localFolder,answered=full.answered || now.answered,forwarded=full.forwarded || now.forwarded)
                 db.putMessage(result.copy(cachedAt=System.currentTimeMillis()));StorageWorker.enqueue(context);refresh(messages=state.value.messages.map{if(it.id==id)MailContent.preview(result)else it});result
             })?:error("Включите ящик в меню, чтобы загрузить текст письма.")
         }catch(e: CancellationException){throw e}catch(e: Exception){if(cached.contentCached)cached else throw e}
@@ -271,6 +271,44 @@ class MailRepository(private val context: Context) {
     suspend fun search(query: String): Set<String> =withContext(Dispatchers.IO){
         val coroutine=currentCoroutineContext();db.search(query){coroutine.ensureActive()}
     }
+    internal suspend fun searchServer(
+        query: MailboxQuery, account: MailAccount, onPage: (Set<String>, Boolean) -> Unit
+    ): List<String> = withContext(Dispatchers.IO) {
+        val captured = coordinator.data {
+            if (state.value.accounts.none { it == account && it.enabled }) return@data null
+            coordinator.version(account.id) to state.value.messages.filter { it.accountId == account.id }
+        } ?: return@withContext emptyList()
+        val existing = captured.second.mapTo(hashSetOf()) { it.id }
+        gateway.searchMailbox(account, vault.open(account.id, account.secret), query, captured.second) { page ->
+            currentCoroutineContext().ensureActive()
+            val ids = coordinator.data {
+                if (coordinator.version(account.id) != captured.first || state.value.accounts.none { it == account && it.enabled }) {
+                    return@data emptySet<String>()
+                }
+                // Sync can replace an outgoing local ID with a server UID while SEARCH is in flight.
+                val known = state.value.messages.asSequence().filter {
+                    it.accountId == account.id && it.remoteFolder == page.folder.path && it.validity == page.validity
+                }.associateBy { it.uid }
+                val additions = mutableListOf<MailItem>()
+                val matched = mutableSetOf<String>()
+                for (hit in page.messages) {
+                    val current = known[hit.uid]
+                    if (current != null) matched.add(current.id)
+                    else if (hit.id !in existing) {
+                        additions.add(hit)
+                        matched.add(hit.id)
+                    }
+                }
+                if (additions.isNotEmpty()) {
+                    db.applyInbox(emptyList(), additions)
+                    refresh(messages = state.value.messages + additions.map(MailContent::preview))
+                }
+                matched
+            }
+            onPage(ids, page.hasMore)
+        }
+    }
+
     suspend fun addAccount(account: MailAccount,password: String)=withContext(Dispatchers.IO) {
         fun validate(){require(db.accounts().none{it.email.equals(account.email,true) && it.imapHost.equals(account.imapHost,true)}){"Этот ящик уже добавлен."}}
         coordinator.data{validate()}
@@ -383,8 +421,8 @@ class MailRepository(private val context: Context) {
                 if(unreadCount!=null)edit.putInt("unread:$id",UnreadCounts.reconcile(unreadCount,page?.messages?:unreadPage!!.messages,now,guarded))
                 else if(previousEpoch!=null && previousEpoch!=validity)edit.remove("unread:$id")
                 if(page!=null) {
-                    val oldIds=captured.cached.filter{it.localFolder=="inbox"}.map{it.id}.toSet()
-                    val expanded=now.any{it.localFolder=="inbox" && it.id !in oldIds}
+                    val oldIds=captured.cached.filter{it.localFolder=="inbox" && !it.searchOnly}.map{it.id}.toSet()
+                    val expanded=now.any{it.localFolder=="inbox" && !it.searchOnly && it.id !in oldIds}
                     edit.putBoolean(id,true).putBoolean("older:$id",if(expanded && previousEpoch==validity)state.value.history[id]?.hasOlder?:page.history.hasOlder else page.history.hasOlder)
                 }else if(previousEpoch!=null && previousEpoch!=validity)edit.putBoolean(id,false).putBoolean("older:$id",true)
                 edit.apply();saveRemote(id,now,merged,arrived)
@@ -998,7 +1036,7 @@ class MailRepository(private val context: Context) {
                     }else if(m.id in protectedIds && current!=null)withBody.copy(unread=current.unread,starred=current.starred)else withBody
                 }
                 val ids=incoming.map{it.id}.toSet()
-                val merged=(if(older)now.filter{it.validity==page.validity && it.id !in ids}else emptyList())+incoming
+                val merged=now.filter{(older || it.searchOnly && page.history.total!=0) && it.validity==page.validity && it.id !in ids}+incoming
                 val latest=db.folders().find{it.accountId==accountId && it.path==path}?:return@request
                 val updated=latest.copy(total=page.history.total,unread=page.history.unread?:latest.unread,validity=page.validity?:0,hasOlder=page.history.hasOlder,
                     checkedAt=System.currentTimeMillis(),syncing=false,syncAll=latest.syncAll && page.history.hasOlder,error="")

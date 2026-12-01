@@ -5,7 +5,6 @@ import android.database.sqlite.SQLiteDatabase
 import org.json.JSONObject
 
 internal object MailSearch {
-    private val whitespace=Regex("\\s+")
     private const val BATCH_SIZE=16
     private const val MAX_SQL_TERMS=32
 
@@ -81,7 +80,7 @@ internal object MailSearch {
     }
 
     fun find(db: SQLiteDatabase,query: String,checkCancelled: ()->Unit): Set<String> {
-        val terms=query.lowercase().trim().split(whitespace).filter(String::isNotBlank).distinct()
+        val terms=MailContent.searchTerms(query)
         if(terms.isEmpty())return emptySet()
         val sqlTerms=terms.take(MAX_SQL_TERMS)
         val extraTerms=terms.drop(MAX_SQL_TERMS)

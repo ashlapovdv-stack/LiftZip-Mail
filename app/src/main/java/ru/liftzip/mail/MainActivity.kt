@@ -379,7 +379,7 @@ private val Paper=Color(0xFFF8F9F6)
                     val memory=inboxMemory.getOrPut(memoryKey){InboxMemory()}
                     savedScreens.SaveableStateProvider(memoryKey){InboxScreen(s,currentAccount,folder,serverPath,memory,drawerState=inboxDrawer,readLocalInboxPage=vm::localInboxPage,onAccount={currentAccount=it;serverPath=null},onEnable=vm::setAccountEnabled,onFolder={folder=it;serverPath=null},
                     onServerFolder={currentAccount=it.accountId;folder=MailFolder.INBOX;serverPath=it.path},onQueue={route="actions"},onAdd={route="add"},onExit={(context as? ComponentActivity)?.finish()},
-                    onNoticeAnchor={anchor("inbox",it)},onSettings={route="settings"},onDelivery={route="delivery"},onRefresh={if(serverPath!=null || folder in setOf(MailFolder.SENT,MailFolder.DRAFTS))vm.refreshFolders(folder,currentAccount,serverPath)else vm.refresh()},onCompose={compose()},onStar=vm::star,onMarkRead=vm::markRead,onDelete=vm::deleteMessages,onSpam=vm::spamMessages,onSearch=vm::search,onOpen={m->
+                    onNoticeAnchor={anchor("inbox",it)},onSettings={route="settings"},onDelivery={route="delivery"},onRefresh={if(serverPath!=null || folder in setOf(MailFolder.SENT,MailFolder.DRAFTS))vm.refreshFolders(folder,currentAccount,serverPath)else vm.refresh()},onCompose={compose()},onStar=vm::star,onMarkRead=vm::markRead,onDelete=vm::deleteMessages,onSpam=vm::spamMessages,onSearch={vm.search(it,currentAccount)},onMoreSearch=vm::moreSearchResults,onRetrySearch=vm::retrySearch,onOpen={m->
                         if(s.loaded && !vm.canOpen(m.id))return@InboxScreen
                         selected=m.id
                         if(FolderRules.draft(m))vm.openDraft(m.id){full->if(route=="inbox" && selected==m.id)compose(full)}
@@ -494,7 +494,8 @@ private val Paper=Color(0xFFF8F9F6)
     onAdd: ()->Unit,onExit: ()->Unit,onNoticeAnchor: (Float?)->Unit,onSettings: ()->Unit,onDelivery: ()->Unit,onRefresh: ()->Unit,onCompose: ()->Unit,onStar: (MailItem)->Unit,
     onMarkRead: (Set<String>,Boolean,(Set<String>)->Unit)->Unit,onDelete: (Set<String>,(Set<String>)->Unit)->Unit,onSearch: (String)->Unit,onOpen: (MailItem)->Unit,
     onSpam: (Set<String>,Boolean,(Set<String>)->Unit)->Unit={_,_,_->},drawerState: DrawerState?=null,
-    readLocalInboxPage: (suspend (String?,LocalInboxCursor?,Int)->LocalInboxPage)?=null) {
+    readLocalInboxPage: (suspend (String?,LocalInboxCursor?,Int)->LocalInboxPage)?=null,
+    onMoreSearch: () -> Unit = {}, onRetrySearch: () -> Unit = {}) {
     val style=LocalMailStyle.current
     val navigationAccent=if(isSystemInDarkTheme())MaterialTheme.colorScheme.primary else style.navAccent
     val contactPhotos=rememberContactPhotos()
@@ -530,14 +531,14 @@ private val Paper=Color(0xFFF8F9F6)
         bottomVisible.value=true
     }
 
-    LaunchedEffect(query,s.startupInbox){if(!s.startupInbox)onSearch(query)}
+    LaunchedEffect(query,accountId,s.startupInbox){if(!s.startupInbox)onSearch(query)}
     var usingStartupRows by remember{mutableStateOf(s.startupInbox)}
     val visibleState=remember(accountId,folder,serverPath,query){
         mutableStateOf(if(s.startupInbox)InboxRows(s.messages) else if(query.isBlank())memory.rows else null)
     }
     var pinFirstId by remember(accountId,folder,serverPath,query){mutableStateOf<String?>(null)}
     val usesLocalPages=readLocalInboxPage!=null && folder==MailFolder.INBOX && serverPath==null && query.isBlank()
-    LaunchedEffect(s.startupInbox,s.messages,s.accounts,s.actions,accountId,folder,query,s.searchIds,s.searchQuery,serverPath) {
+    LaunchedEffect(s.startupInbox,s.messages,s.accounts,s.actions,accountId,folder,query,s.searchIds,s.serverSearchIds,s.searchQuery,s.searchAccountId,serverPath) {
         fun publish(updated: InboxRows) {
             val atTop=!memory.list.isScrollInProgress && memory.list.firstVisibleItemIndex==0 && memory.list.firstVisibleItemScrollOffset==0
             val first=updated.ids.firstOrNull()
@@ -593,8 +594,12 @@ private val Paper=Color(0xFFF8F9F6)
         }
         val updated=withContext(kotlinx.coroutines.Dispatchers.Default) {
             val active=SyncRules.activeMessages(s.messages,s.accounts,accountId)
-            val source=if(query.isBlank())active else active.filter{s.searchQuery==query && it.id in s.searchIds}
-            val items=if(serverPath==null)MailRules.filter(source,accountId,folder,"")else FolderRules.deduplicate(FolderRules.display(source).filter{it.remoteFolder==serverPath && (accountId==null || it.accountId==accountId)},preferDraft=true)
+            val items = when {
+                query.isNotBlank() && (s.searchQuery != query || s.searchAccountId != accountId) -> emptyList()
+                query.isNotBlank() -> MailRules.searchResults(active, accountId) { it.id in s.searchIds || it.id in s.serverSearchIds }
+                serverPath == null -> MailRules.filter(active, accountId, folder, "")
+                else -> FolderRules.deduplicate(active.filter { it.remoteFolder == serverPath }, preferDraft = true)
+            }
             InboxRows(items)
         }
         publish(updated)
@@ -618,7 +623,8 @@ private val Paper=Color(0xFFF8F9F6)
     val nearEnd=remember(memory){derivedStateOf{val info=memory.list.layoutInfo;info.totalItemsCount==0 || (info.visibleItemsInfo.lastOrNull()?.index?:0)>=info.totalItemsCount-3}}
     val nearEndValue=remember(nearEnd){{nearEnd.value}}
     var scrollableContent by remember(memory){mutableStateOf<Boolean?>(null)}
-    val historyFooter=folder==MailFolder.INBOX && serverPath==null && !s.startupInbox
+    val historyFooter=folder==MailFolder.INBOX && serverPath==null && !s.startupInbox && query.isBlank()
+    val searchPending = query.isNotBlank() && (s.searchQuery != query || s.searchAccountId != accountId || s.searching || s.serverSearching)
     val itemKeys=remember(visibleIds,historyFooter){buildSet<Any>{if(visibleIds.isEmpty())add("empty")else addAll(visibleIds);if(historyFooter)add("history-footer")}}
     if(visibleState.value!=null)ObserveInboxScrollability(memory.list,itemKeys,visibleIds to LocalDensity.current.fontScale,panelMetrics){scrollable->
         scrollableContent=scrollable
@@ -716,7 +722,7 @@ private val Paper=Color(0xFFF8F9F6)
                         val visibility=if(covered)Modifier.alpha(0f).clearAndSetSemantics{} else Modifier
                         Column(Modifier.fillMaxWidth().then(visibility)) {
                             Box(Modifier.fillMaxWidth().height(2.dp)) {
-                                if(s.busy || refreshing || s.searching && query.isNotBlank())LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).semantics{contentDescription="Обновление почты"})
+                                if(s.busy || refreshing || searchPending)LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).semantics{contentDescription="Обновление почты"})
                             }
                             if(!s.notificationAccess.canPost)TextButton(onClick=onDelivery,enabled=!covered,modifier=Modifier.fillMaxWidth()){Icon(Icons.Outlined.NotificationsOff,null);Spacer(Modifier.width(8.dp));Text("Уведомления выключены · настроить")}
                             OutlinedTextField(value=query,onValueChange={query=it},enabled=!s.startupInbox && !covered,placeholder={Text("Поиск писем")},leadingIcon={Icon(Icons.Outlined.Search,null)},trailingIcon={if(query.isNotEmpty())IconButton(onClick={query=""},enabled=!covered){Icon(Icons.Outlined.Close,"Очистить поиск")}},
@@ -730,8 +736,15 @@ private val Paper=Color(0xFFF8F9F6)
                         }
                     }
                 Row(Modifier.fillMaxWidth().padding(horizontal=22.dp,vertical=2.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Text(if(query.isNotBlank())"Поиск среди загруженных писем" else "${visible.size} писем · $visibleUnread непрочитанных",
-                        style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    val description = when {
+                        query.isBlank() -> "${visible.size} писем · $visibleUnread непрочитанных"
+                        searchPending -> "Все папки · Идёт поиск…"
+                        s.searchIssue != null -> s.searchIssue
+                        else -> "Все папки · Найдено: ${visible.size}"
+                    }
+                    Text(description, modifier=Modifier.weight(1f), style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (query.isNotBlank() && !searchPending && s.searchIssue != null)
+                        TextButton(onClick=onRetrySearch) { Text("Повторить") }
                 }
                 }
             }
@@ -783,9 +796,9 @@ private val Paper=Color(0xFFF8F9F6)
                     LazyColumn(Modifier.fillMaxSize().testTag("inbox-list").nestedScroll(scrollControls),state=memory.list,contentPadding=bottomPadding) {
                         if(visible.isEmpty())item(key="empty") {Box(Modifier.fillMaxWidth().padding(vertical=30.dp),contentAlignment=Alignment.Center) {
                             Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(24.dp)) {
-                                if(visibleState.value==null){CircularProgressIndicator();Text("Загружаем список…",Modifier.padding(top=12.dp));return@Column}
+                                if(visibleState.value==null || searchPending){CircularProgressIndicator();Text(if(query.isNotBlank())"Ищем письма…" else "Загружаем список…",Modifier.padding(top=12.dp));return@Column}
                                 Icon(folderIcon(folder),null,Modifier.size(48.dp),tint=MaterialTheme.colorScheme.outline)
-                                Spacer(Modifier.height(16.dp));Text(if(query.isNotBlank())"Ничего не найдено" else if(folder==MailFolder.UNREAD)"Нет непрочитанных писем" else "Здесь пока нет писем",style=MaterialTheme.typography.titleMedium)
+                                Spacer(Modifier.height(16.dp));Text(if(query.isNotBlank() && s.searchIssue!=null)"В доступных письмах совпадений нет" else if(query.isNotBlank())"Ничего не найдено" else if(folder==MailFolder.UNREAD)"Нет непрочитанных писем" else "Здесь пока нет писем",style=MaterialTheme.typography.titleMedium)
                                 Text(if(query.isNotBlank())"Попробуйте другое слово" else "Потяните список вниз для проверки почты",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }}
@@ -793,7 +806,10 @@ private val Paper=Color(0xFFF8F9F6)
                             MailRow(m,s.accounts.find{it.id==m.accountId},onOpen={if(selectionMode)toggle(m.id)else {memory.rememberPosition();onOpen(m)}},
                                 onSelect=({toggle(m.id)}).takeUnless{s.startupInbox},selectionMode=selectionMode,checked=m.id in selected,
                                 onStar={onStar(m)},busy=s.busy || s.startupInbox,contactPhotos=contactPhotos,
-                                first=index==0,last=index==visible.lastIndex)
+                                first=index==0,last=index==visible.lastIndex,folderLabel=if(query.isBlank())null else FolderRules.searchLabel(m,s.folders))
+                        }
+                        if(query.isNotBlank() && !searchPending && s.moreSearchResults)item(key="more-search") {
+                            TextButton(onClick=onMoreSearch,modifier=Modifier.fillMaxWidth()){Text("Показать ещё")}
                         }
                         if(historyFooter)item(key="history-footer") {
                             Column(Modifier.fillMaxWidth().padding(horizontal=22.dp,vertical=20.dp),horizontalAlignment=Alignment.CenterHorizontally) {
@@ -822,7 +838,7 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
 @Composable internal fun MailRow(
     m: MailItem, account: MailAccount?, onOpen: ()->Unit, onSelect: (() -> Unit)?,
     selectionMode: Boolean, checked: Boolean, onStar: ()->Unit, busy: Boolean,
-    contactPhotos: ContactPhotoCache?, first: Boolean=false, last: Boolean=false
+    contactPhotos: ContactPhotoCache?, first: Boolean=false, last: Boolean=false, folderLabel: String?=null
 ) {
     val colors=MaterialTheme.colorScheme
     val decorative=LocalMailStyle.current!=MailStyle.STANDARD
@@ -868,6 +884,8 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
                     }
                     Text(sender,Modifier.weight(1f).testTag("mail-row-sender"),maxLines=1,overflow=TextOverflow.Ellipsis,
                         fontWeight=messageWeight,fontSize=16.sp,lineHeight=20.sp,color=ink)
+                    if (folderLabel != null) Text(folderLabel, Modifier.widthIn(max=100.dp).padding(start=4.dp),
+                        maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=11.sp,color=secondaryInk)
                     Text(date,Modifier.padding(start=7.dp),fontSize=12.sp,lineHeight=16.sp,color=secondaryInk,maxLines=1)
                 }
                 Text(m.subject.ifBlank{"Без темы"},Modifier.fillMaxWidth().padding(start=12.dp).testTag("mail-row-subject"),

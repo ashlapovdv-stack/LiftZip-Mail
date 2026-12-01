@@ -43,10 +43,14 @@ object SyncRules {
     fun checkedPage(captured: List<MailItem>,current: List<MailItem>,page: InboxPage,protected: Set<String>): List<MailItem> {
         if(page.history.total==0)return emptyList()
         val validity=page.validity
-        val knownWindow=captured.filter{it.localFolder=="inbox"}.map{it.id}.toSet()
+        val knownWindow=captured.filter{it.localFolder=="inbox" && !it.searchOnly}.map{it.id}.toSet()
         val byId=current.associateBy{it.id}
         val ids=page.messages.map{it.id}.toSet()
-        val keep=current.filter{it.validity==validity && it.id !in ids && (it.localFolder=="unread-cache" || it.id !in knownWindow)}
+        val firstUid = page.messages.minOfOrNull { it.uid }
+        val lastUid = page.messages.maxOfOrNull { it.uid }
+        val knownSparse = captured.filter { it.searchOnly }.mapTo(hashSetOf()) { it.id }
+        val keep=current.filter{it.validity==validity && it.id !in ids && (it.localFolder=="unread-cache" || it.id !in knownWindow) &&
+            !(it.id in knownSparse && firstUid != null && lastUid != null && it.uid in firstUid..lastUid)}
         return keep+page.messages.map{latestContent(it,byId[it.id],it.id in protected)}
     }
     fun historyPage(current: List<MailItem>,page: InboxPage,protected: Set<String>): List<MailItem> {
@@ -64,7 +68,7 @@ object SyncRules {
     }
     fun contentBatch(current: List<MailItem>,batch: ContentBatch): List<MailItem> {
         val byId=batch.messages.associateBy{it.id}
-        return current.filter{it.id !in batch.missingIds}.map{m->byId[m.id]?.let{it.copy(unread=m.unread,starred=m.starred,localFolder=m.localFolder,answered=it.answered || m.answered,forwarded=it.forwarded || m.forwarded)}?:m}
+        return current.filter{it.id !in batch.missingIds}.map{m->byId[m.id]?.let{it.copy(searchOnly=m.searchOnly,unread=m.unread,starred=m.starred,localFolder=m.localFolder,answered=it.answered || m.answered,forwarded=it.forwarded || m.forwarded)}?:m}
     }
     fun remoteInbox(message: MailItem)=message.localFolder=="inbox" || message.localFolder=="unread-cache"
     fun mergeWindow(cached: List<MailItem>,page: InboxPage): List<MailItem> {

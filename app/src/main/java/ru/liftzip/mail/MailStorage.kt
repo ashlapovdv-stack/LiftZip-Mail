@@ -29,7 +29,7 @@ object CacheRules {
         if(budget==Long.MAX_VALUE)return messages
         var remaining=budget
         val allowed=buildSet {
-            for(m in messages.filter{SyncRules.remoteInbox(it) && !it.pendingDelete}.sortedWith(compareBy<MailItem>{ContentCacheRules.rank(it,priority)}.thenByDescending{it.date})) {
+            for(m in messages.filter{SyncRules.remoteInbox(it) && !it.searchOnly && !it.pendingDelete}.sortedWith(compareBy<MailItem>{ContentCacheRules.rank(it,priority)}.thenByDescending{it.date})) {
                 val cost=m.cacheBytes.takeIf{it>0}?:64*1024L
                 if(cost<=remaining){add(m.id);remaining-=cost}
             }
