@@ -132,7 +132,7 @@ class QuoteBoundaryCompatibilityTest {
         val message=mime.build(session,account,draft,MimePurpose.DRAFT,1).message
         val mixed=message.content as Multipart
         val alternatives=mixed.getBodyPart(0).content as Multipart
-        alternatives.getBodyPart(0).setText(oldPlain,"UTF-8")
+        alternatives.getBodyPart(0).setContent(oldPlain,"text/plain; charset=UTF-8")
         val metadata=JSONObject(ComposeCodec.draftMetadata(draft)).put("text",oldPlain).toString()
         mixed.getBodyPart(1).setContent(metadata,"${ComposeCodec.MIME}; charset=UTF-8")
         message.setContent(mixed)
