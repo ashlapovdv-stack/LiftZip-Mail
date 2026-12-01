@@ -112,7 +112,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: LiftZip-Mail-debug
-          run-id: 46600912703
+          run-id: 46617503076
           github-token: ${{ github.token }}
           path: upgrade-baseline
       - name: Free runner space for the Android userdata image
@@ -144,6 +144,9 @@ jobs:
             adb shell am instrument -w -e class 'ru.liftzip.mail.ServerMailboxSearchDeviceTest,ru.liftzip.mail.MailScreensDeviceTest#inboxSearchShowsSentAndServerOnlyResultsAndClearingRestoresInbox' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mailbox-search-check.txt
             cat mailbox-search-check.txt
             grep -Fx 'OK (2 tests)' mailbox-search-check.txt
+            adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderDeviceTest#sentForwardWithOptionalLinkTargetsOpensFoldedAndExpandsInPlace' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > sent-quote-check.txt
+            cat sent-quote-check.txt
+            grep -Fx 'OK (1 test)' sent-quote-check.txt
             adb shell am instrument -w -e class ru.liftzip.mail.BackgroundJournalDeviceTest ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > background-journal-check.txt
             cat background-journal-check.txt
             grep -Eq '^OK \([0-9]+ tests?\)' background-journal-check.txt
@@ -159,6 +162,7 @@ jobs:
           path: |
             upgrade-check.txt
             mailbox-search-check.txt
+            sent-quote-check.txt
             background-journal-check.txt
             background-network-check.txt
             device-timeout.txt
