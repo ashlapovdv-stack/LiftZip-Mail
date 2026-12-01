@@ -14,7 +14,8 @@ On Tue, 3 Mar 2026, Reviewer <reviewer@example.com> wrote:
 
 > Please review the notes.
 >
-> On Mon, 2 Mar 2026, Author <author@example.com> wrote:
+> On Mon, 2 Mar 2026, Author <author@example.com (
+> /directory/record?key=author%40example.com )> wrote:
 >
 > > ---------- Forwarded Message ----------
 > > From: Archive
@@ -30,7 +31,7 @@ Content-Type: text/html; charset=UTF-8
 
 <div>Approved today.</div><div class="gmail_attr">On Tue, 3 Mar 2026, Reviewer &lt;reviewer@example.com&gt; wrote:</div>
 <blockquote type="cite" class="gmail_quote">
-<p>Please review the notes.</p><div>On Mon, 2 Mar 2026, Author &lt;author@example.com&gt; wrote:</div>
+<p>Please review the notes.</p><div>On Mon, 2 Mar 2026, Author &lt;<a href="https://webmail.example/directory/record?key=author%40example.com">author@example.com</a>&gt; wrote:</div>
 <blockquote><p>---------- Forwarded Message ----------<br>
 From: Archive <a href="//contacts.example/entry?id=17">archive@example.com</a><br>
 To: Team <a href="//contacts.example/entry?id=42">team@example.com</a><br>Subject: Meeting notes</p>

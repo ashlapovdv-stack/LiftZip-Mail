@@ -1,5 +1,6 @@
 package ru.liftzip.mail
 
+import java.net.URI
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Comment
 import org.jsoup.nodes.Element
@@ -199,13 +200,20 @@ internal object QuoteStructure {
         return index
     }
 
-    // Match the known href literally. A destination can itself contain parentheses.
-    // The HTML sanitizer resolves scheme-relative web links against HTTPS.
+    // Compare the printed URI reference with this anchor, including its raw path, query
+    // and fragment. The label can be followed by a full URL, //authority/path or /path.
+    // Using the known length also keeps parentheses inside the URI unambiguous.
     private fun annotationEnd(value: String, start: Int, target: String): Int? {
         val open = skipSpace(value, start)
         if (value.getOrNull(open) != '(') return null
         val url = skipSpace(value, open + 1)
-        val targetOffset = if (value.startsWith("//", url) && target.startsWith("https://", ignoreCase = true)) 6 else 0
+        val targetOffset = if (value.getOrNull(url) == '/') {
+            val uri = URI(target) // Already validated by HtmlMail.link.
+            if (!uri.scheme.equals("http", true) && !uri.scheme.equals("https", true)) return null
+            val authority = uri.rawAuthority ?: return null
+            val afterScheme = uri.scheme.length + 1
+            if (value.startsWith("//", url)) afterScheme else afterScheme + 2 + authority.length
+        } else 0
         val length = target.length - targetOffset
         if (!value.regionMatches(url, target, targetOffset, length)) return null
         val close = skipSpace(value, url + length)
