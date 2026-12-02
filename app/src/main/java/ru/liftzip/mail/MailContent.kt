@@ -8,6 +8,9 @@ object MailContent {
     /** Some senders put image alt markers in their text/plain alternative. Keep the source intact. */
     internal fun withoutImageLabels(body: String)=imageLabels.replace(body,"").replace("\uFFFC","")
     fun snippet(body: String)=withoutImageLabels(body).replace(whitespace," ").trim()
+    /** A body trimmed to the list excerpt remains useful even when the full message is evicted. */
+    internal fun hasListPreview(message: MailItem) =
+        message.contentCached || message.body.isNotEmpty() || message.cacheBytes>0
     fun bytes(message: MailItem)=message.body.toByteArray(Charsets.UTF_8).size.toLong()+message.htmlBody.toByteArray(Charsets.UTF_8).size
     fun needsRenderUpdate(message: MailItem)=message.contentCached && FolderRules.remote(message) && message.contentVersion<FORMAT_VERSION
     /** Completeness controls reading; an older format can still refresh in the background. */

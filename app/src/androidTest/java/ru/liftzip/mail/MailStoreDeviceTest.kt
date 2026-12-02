@@ -199,6 +199,40 @@ class MailStoreDeviceTest {
         }
     }
 
+    @Test fun aDownloadedSentBodyUpdatesItsPreviewAndPreservesOtherFoldersAcrossReopen() {
+        val c=context()
+        val sent=message().copy(id="sent-header",uid=12,validity=7,remoteFolder="Sent",
+            localFolder="remote-sent",body="",contentCached=false)
+        val inbox=message().copy(id="inbox-header",uid=12,validity=7,localFolder="inbox",
+            body="Incoming body")
+        val other=sent.copy(id="other-sent-header",uid=13)
+        val text="Downloaded sent message. ".repeat(40)
+        val html="<p>Downloaded sent message</p>"
+        try {
+            LocalStore(c).use { db ->
+                db.putAccount(account())
+                db.putMessages(listOf(sent,inbox,other))
+                val header=db.messages().single{it.id==sent.id}
+                val downloaded=header.copy(body=text,htmlBody=html,contentCached=true,previewOnly=false,
+                    contentVersion=MailContent.FORMAT_VERSION)
+                val merged=SyncRules.contentBatch(listOf(header),ContentBatch(listOf(downloaded),emptySet()))
+                db.applyMessages(listOf(header),merged)
+            }
+            LocalStore(c).use { db ->
+                val preview=db.messages().single{it.id==sent.id}
+                assertTrue(preview.contentCached)
+                assertEquals(text.take(MailContent.PREVIEW_LENGTH),preview.body)
+                assertEquals(text,db.message(sent.id)?.body)
+                assertEquals(html,db.message(sent.id)?.htmlBody)
+                assertEquals(inbox.body,db.message(inbox.id)?.body)
+                assertFalse(requireNotNull(db.message(other.id)).contentCached)
+                assertEquals(3,db.messages().size)
+            }
+        } finally {
+            c.deleteDatabase("mail-v1.db")
+        }
+    }
+
     @Test fun coldCacheTrimKeepsDraftSourcesAndReportsTheRemainingBodies(): Unit = runBlocking {
         val databaseContext = context()
         val attachmentCache = File(databaseContext.getDatabasePath("mail-v1.db").parentFile, "cache")

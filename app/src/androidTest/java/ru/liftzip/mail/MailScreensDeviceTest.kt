@@ -31,6 +31,37 @@ class MailScreensDeviceTest {
         rule.waitForIdle()
     }
     private fun screenshot(name: String)=saveDeviceScreenshot(rule,name)
+    @Test fun sentPreviewAppearsAfterBackgroundContentAndSurvivesCacheTrimming() {
+        val model=state()
+        var message by mutableStateOf(model.messages.first().copy(
+            localFolder="remote-sent",remoteFolder="Sent",unread=false,
+            body="",contentCached=false,cacheBytes=0
+        ))
+        var opened=false
+        val memory=InboxMemory()
+        rule.setContent {
+            MailTheme {
+                InboxScreen(model.copy(messages=listOf(message)),"a",MailFolder.SENT,null,memory,
+                    onAccount={},onEnable={_,_->},onFolder={},onServerFolder={},onQueue={},onAdd={},onExit={},
+                    onNoticeAnchor={},onSettings={},onDelivery={},onRefresh={},onCompose={},onStar={},
+                    onMarkRead={_,_,_->},onDelete={_,_->},onSearch={},onOpen={opened=true})
+            }
+        }
+        val preview=rule.onNodeWithTag("mail-row-preview",useUnmergedTree=true)
+        fun assertPreview(expected: String) {
+            rule.waitUntil(10_000){memory.visibleRows?.singleOrNull()==message}
+            preview.assertTextEquals(expected)
+        }
+        assertPreview("Текст загрузится при открытии")
+        rule.runOnIdle {
+            message=message.copy(body="Текст отправленного письма",contentCached=true,cacheBytes=200)
+        }
+        assertPreview("Текст отправленного письма")
+        rule.runOnIdle { message=message.copy(contentCached=false) }
+        assertPreview("Текст отправленного письма")
+        rule.runOnIdle { assertFalse(opened) }
+    }
+
     @Test fun inboxSearchShowsSentAndServerOnlyResultsAndClearingRestoresInbox() {
         val model = state()
         val sent = model.messages[0].copy(id="sent", localFolder="remote-sent", remoteFolder="Sent", subject="Sent part")

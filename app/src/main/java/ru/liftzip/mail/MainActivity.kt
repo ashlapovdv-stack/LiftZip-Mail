@@ -892,7 +892,7 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
                 Text(m.subject.ifBlank{"Без темы"},Modifier.fillMaxWidth().padding(start=12.dp).testTag("mail-row-subject"),
                     maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=messageWeight,fontSize=16.sp,lineHeight=21.sp,color=ink)
                 Row(Modifier.fillMaxWidth().padding(start=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Text(if(!m.contentCached)"Текст загрузится при открытии" else snippet,
+                    Text(if(MailContent.hasListPreview(m))snippet else "Текст загрузится при открытии",
                         Modifier.weight(1f).testTag("mail-row-preview"),maxLines=1,overflow=TextOverflow.Ellipsis,
                         fontSize=13.sp,lineHeight=17.sp,color=secondaryInk)
                     if(m.attachments.isNotEmpty()||m.outgoing.isNotEmpty()) {

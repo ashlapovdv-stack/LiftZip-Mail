@@ -24,6 +24,15 @@ class CacheRulesTest {
         val recent=mail("recent").copy(date=2)
         assertEquals(listOf(older),CacheRules.warmSources(listOf(recent,older),setOf(older.id),100))
     }
+    @Test fun warmupBudgetIncludesSentHeadersAndGivesUnreadIncomingPriority() {
+        val incoming=mail("incoming",bytes=64*1024L,unread=true).copy(body="",contentCached=false)
+        val sent=mail("sent",bytes=0).copy(
+            remoteFolder="Sent",localFolder="remote-sent",body="",contentCached=false
+        )
+        val sources=listOf(sent,incoming)
+        assertEquals(listOf(incoming),CacheRules.warmSources(sources,emptySet(),64*1024L))
+        assertEquals(sources,CacheRules.warmSources(sources,emptySet(),128*1024L))
+    }
     @Test fun unlimitedBudgetDoesNotEvictOrFilter() {
         val source=listOf(mail("a"),mail("b"))
         assertEquals(source,CacheRules.warmSources(source,emptySet(),CacheRules.bodyBudget(0)))

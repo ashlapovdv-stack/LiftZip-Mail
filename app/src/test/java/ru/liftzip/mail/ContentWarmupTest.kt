@@ -10,6 +10,37 @@ class ContentWarmupTest {
     private fun account(id: String="a",enabled: Boolean=true)=MailAccount(id,"Box $id","$id@example.com",provider=Provider.CUSTOM,imapHost="imap.example.com",smtpHost="smtp.example.com",enabled=enabled)
     private fun mail(uid: Long=1,account: String="a",unread: Boolean=true,cached: Boolean=false,folder: String="inbox")=
         MailItem("$account:1:$uid",account,uid,1,sender="Sender",senderEmail="sender@example.com",recipients="",subject="Subject",body=if(cached)"full body" else "",date=uid,unread=unread,contentCached=cached,localFolder=folder)
+    private fun sent(uid: Long,account: String="a") =
+        mail(uid,account,unread=false,folder="remote-sent").copy(remoteFolder="Sent",validity=7)
+
+    @Test fun uncachedSentHistoryIsQueuedAndIncomingUnreadMailKeepsPriority() {
+        val incoming=mail(1)
+        val outgoing=(2L..231L).map{sent(it)}
+        val local=sent(232).copy(uid=0,validity=0,localFolder="sent")
+        val paused=sent(233,"b")
+        val deleted=sent(234).copy(pendingDelete=true)
+        val cached=sent(235).copy(body="Complete text",contentCached=true)
+        val searchOnly=sent(236).copy(searchOnly=true)
+        val retained=sent(237).copy(body="Stored excerpt",cacheBytes=500_000)
+        val pending=ContentCacheRules.pending(
+            outgoing+listOf(incoming,local,paused,deleted,cached,searchOnly,retained),
+            listOf(account(),account("b",false))
+        )
+        assertEquals(listOf(incoming)+outgoing.reversed(),pending)
+    }
+
+    @Test fun aBatchNeverMixesFoldersOrUidValidityWithinAnAccount() {
+        val newest=sent(40)
+        val incoming=mail(30,unread=false)
+        val otherFolder=sent(25).copy(remoteFolder="Sent Items")
+        val sameFolder=sent(20)
+        val oldEpoch=sent(10).copy(validity=6)
+        val batches=ContentCacheRules.batches(
+            listOf(newest,incoming,otherFolder,sameFolder,oldEpoch),emptySet(),emptyMap()
+        )
+        assertEquals(listOf(listOf(newest,sameFolder)),batches)
+    }
+
     @Test fun missingUnreadBodyIsQueuedWithoutAnyNotificationOrPermission() {
         assertEquals(listOf(mail()),ContentCacheRules.pending(listOf(mail()),listOf(account())))
     }

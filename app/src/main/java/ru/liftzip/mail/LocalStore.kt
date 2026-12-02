@@ -227,7 +227,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", nul
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
-    @Synchronized fun applyInbox(previous: List<MailItem>, items: List<MailItem>) {
+    @Synchronized fun applyMessages(previous: List<MailItem>, items: List<MailItem>) {
         val db = writableDatabase
         db.beginTransaction()
         try {
