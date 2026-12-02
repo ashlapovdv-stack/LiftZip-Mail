@@ -24,14 +24,28 @@ class BodyWarmupSignals {
 object ContentCacheRules {
     const val RECENT_PER_ACCOUNT=100
     const val BATCH_SIZE=3
-    fun rank(message: MailItem,priority: Set<String>)=when{message.id in priority->0;message.unread->1;else->2}
+    internal fun warmSource(message: MailItem): Boolean =
+        SyncRules.remoteInbox(message) ||
+            (FolderRules.remote(message) && FolderRules.sent(message) &&
+                (message.contentCached || !MailContent.hasListPreview(message)))
+
+    fun rank(message: MailItem,priority: Set<String>)=when {
+        message.id in priority -> 0
+        SyncRules.remoteInbox(message) && message.unread -> 1
+        else -> 2
+    }
     fun pending(messages: List<MailItem>,accounts: List<MailAccount>,priority: Set<String> = emptySet()): List<MailItem> {
         val active=accounts.filter{it.enabled}.map{it.id}.toSet()
         val byDate=compareBy<MailItem>{it.date}.thenBy{it.uid}.thenBy{it.id}
         val recent=mutableMapOf<String,PriorityQueue<MailItem>>()
         val missing=linkedMapOf<String,MailItem>()
         for(m in messages){
-            if(m.accountId !in active || m.pendingDelete || !SyncRules.remoteInbox(m))continue
+            if(m.accountId !in active || m.pendingDelete || !warmSource(m))continue
+            if(!SyncRules.remoteInbox(m)) {
+                // Sent history is already indexed. Fill its missing excerpts within the cache budget.
+                if(!m.contentCached && !m.searchOnly)missing[m.id]=m
+                continue
+            }
             val window=recent.getOrPut(m.accountId){PriorityQueue(RECENT_PER_ACCOUNT,byDate)}
             if(window.size<RECENT_PER_ACCOUNT)window.add(m)
             else if(byDate.compare(m,window.peek())>0){window.poll();window.add(m)}
@@ -43,7 +57,12 @@ object ContentCacheRules {
     fun eligible(pending: List<MailItem>,failures: Map<String,BodyFailure>,now: Long)=pending.filter{(failures[it.id]?.retryAt?:0)<=now}
     fun batches(pending: List<MailItem>,priority: Set<String>,served: Map<String,Int>): List<List<MailItem>> = pending.groupBy{it.accountId}.entries
         .sortedWith(compareBy<Map.Entry<String,List<MailItem>>>{rank(it.value.first(),priority)}.thenBy{served[it.key]?:-1})
-        .take(2).map{it.value.take(BATCH_SIZE)}
+        .take(2).map { (_,messages) ->
+            val first=messages.first()
+            messages.asSequence()
+                .filter { it.remoteFolder==first.remoteFolder && it.validity==first.validity }
+                .take(BATCH_SIZE).toList()
+        }
     fun failed(previous: BodyFailure?,now: Long,error: String): BodyFailure {
         val attempts=((previous?.attempts?:0)+1).coerceAtMost(20)
         val delay=(15_000L*(1L shl (attempts-1).coerceAtMost(5))).coerceAtMost(300_000L)

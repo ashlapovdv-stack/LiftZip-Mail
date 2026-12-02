@@ -202,12 +202,14 @@ class MailRepository(private val context: Context) {
         if(old!=0L && old!=validity || total==0 && state.value.messages.any{it.accountId==id && SyncRules.remoteInbox(it)})coordinator.invalidate(id)
         syncPrefs.edit().putLong("validity:$id",validity).apply()
     }
-    private fun saveRemote(id: String,previous: List<MailItem>,merged: List<MailItem>,arrived: Set<String> = emptySet()) {
+    private fun saveRemote(previous: List<MailItem>,merged: List<MailItem>,arrived: Set<String> = emptySet()) {
         if(previous==merged) {
             refresh(arrived,state.value.messages)
         }else {
-            db.applyInbox(previous,merged)
-            refresh(arrived,state.value.messages.filterNot{it.accountId==id && SyncRules.remoteInbox(it)}+merged.map(MailContent::preview))
+            db.applyMessages(previous,merged)
+            val replacedIds=previous.mapTo(hashSetOf()){it.id}
+            merged.mapTo(replacedIds){it.id}
+            refresh(arrived,state.value.messages.filterNot{it.id in replacedIds}+merged.map(MailContent::preview))
         }
     }
     /** Resolve a notification before routing, independently of the list's snapshot collector. */
@@ -425,7 +427,7 @@ class MailRepository(private val context: Context) {
                     val expanded=now.any{it.localFolder=="inbox" && !it.searchOnly && it.id !in oldIds}
                     edit.putBoolean(id,true).putBoolean("older:$id",if(expanded && previousEpoch==validity)state.value.history[id]?.hasOlder?:page.history.hasOlder else page.history.hasOlder)
                 }else if(previousEpoch!=null && previousEpoch!=validity)edit.putBoolean(id,false).putBoolean("older:$id",true)
-                edit.apply();saveRemote(id,now,merged,arrived)
+                edit.apply();saveRemote(now,merged,arrived)
                 // Commit the cursor only after the mail and pending notification were saved.
                 // An interrupted save must leave this UID eligible for a later retry.
                 syncPrefs.edit().putLong("alert-validity:$id",arrival.cursor.validity).putLong("alert-uid:$id",arrival.cursor.uid).putBoolean("alert-ready:$id",arrival.cursor.ready).apply()
@@ -612,7 +614,7 @@ class MailRepository(private val context: Context) {
                             val merged=SyncRules.contentBatch(now,batch)
                             writeHistory(HistoryRules.afterBody(job,now,batch,System.currentTimeMillis()))
                             if(batch.missingIds.isNotEmpty())coordinator.invalidate(a.id)
-                            saveRemote(a.id,now,merged);StorageWorker.enqueue(context)
+                            saveRemote(now,merged);StorageWorker.enqueue(context)
                             batch.missingIds.isEmpty()
                         }
                     },onStart={message->
@@ -635,7 +637,7 @@ class MailRepository(private val context: Context) {
                 rememberEpoch(a.id,page.validity,page.history.total)
                 syncPrefs.edit().putInt("count:${a.id}",page.history.total?:merged.size).putBoolean("older:${a.id}",page.history.hasOlder).apply()
                 writeHistory(job.copy(status="running",activityAt=System.currentTimeMillis(),savedAt=System.currentTimeMillis(),error=if(skipped.isEmpty())"" else job.error))
-                saveRemote(a.id,now,merged);HistoryStep(more=true)
+                saveRemote(now,merged);HistoryStep(more=true)
             })?:stopped
         }catch(e: CancellationException){throw e}catch(e: Exception){
             coordinator.data {
@@ -703,20 +705,36 @@ class MailRepository(private val context: Context) {
                 round++;batches.forEach{served[it.first.account.id]=round}
                 supervisorScope{batches.map{(request,missing)->async {
                     val account=request.account
+                    val source=missing.first()
                     try {
                         gateway.contents(account,vault.open(account.id,account.secret),missing,onItem={batch->
                             coordinator.data{
                                 if(!current(request))return@data false
-                                val now=state.value.messages.filter{it.accountId==account.id && SyncRules.remoteInbox(it)}
-                                val merged=SyncRules.contentBatch(now,batch)
-                                (batch.messages.map{it.id}+batch.missingIds).forEach{bodyFailures.remove(it)}
-                                batch.failures.forEach{(id,error)->bodyFailures[id]=ContentCacheRules.failed(bodyFailures[id],System.currentTimeMillis(),"${account.name}: $error")}
-                                saved+=batch.messages.size;bodyCache=bodyCache.copy(saved=saved)
+                                val affectedIds=batch.messages.mapTo(hashSetOf()){it.id}
+                                affectedIds.addAll(batch.missingIds)
+                                // A transfer belongs to one server folder and UIDVALIDITY. Commit only
+                                // current rows from that transfer, including Sent, without replacing other folders.
+                                val now=state.value.messages.filter {
+                                    it.id in affectedIds && it.accountId==account.id &&
+                                        it.remoteFolder==source.remoteFolder && it.validity==source.validity &&
+                                        !it.pendingDelete
+                                }
+                                val cachedAt=System.currentTimeMillis()
+                                val merged=SyncRules.contentBatch(now,batch).map{it.copy(cachedAt=cachedAt)}
+                                affectedIds.forEach{bodyFailures.remove(it)}
+                                batch.failures.forEach{(id,error)->bodyFailures[id]=ContentCacheRules.failed(bodyFailures[id],cachedAt,"${account.name}: $error")}
+                                saved+=merged.size;bodyCache=bodyCache.copy(saved=saved)
                                 if(batch.missingIds.isNotEmpty())coordinator.invalidate(account.id)
-                                saveRemote(account.id,now,merged);saveBodyFailures();StorageWorker.enqueue(context)
+                                saveRemote(now,merged);saveBodyFailures();StorageWorker.enqueue(context)
                                 batch.missingIds.isEmpty()
                             }
-                        },onStart={m->coordinator.data{System.nanoTime()<deadline && current(request) && state.value.messages.any{it.id==m.id && !it.contentCached}}},
+                        },onStart={m->coordinator.data{
+                            System.nanoTime()<deadline && current(request) && state.value.messages.any {
+                                it.id==m.id && it.accountId==m.accountId && it.remoteFolder==m.remoteFolder &&
+                                    it.validity==m.validity && it.uid==m.uid && !it.pendingDelete &&
+                                    !it.contentCached && ContentCacheRules.warmSource(it)
+                            }
+                        }},
                             around={m,action->coordinator.content(m.id){
                                 if(coordinator.data{db.message(m.id)?.contentCached==true})true else action()
                             }})
@@ -1068,6 +1086,7 @@ class MailRepository(private val context: Context) {
                 publishFolderState()
             }
         }}}
+        if(folder?.role==FolderRole.SENT)requestBodyWarmup()
     }}
     suspend fun folderStep(): Boolean=withContext(Dispatchers.IO) {
         val target=coordinator.data {
