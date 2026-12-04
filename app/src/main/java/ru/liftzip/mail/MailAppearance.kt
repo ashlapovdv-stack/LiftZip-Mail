@@ -40,6 +40,11 @@ val MailStyle.artwork: Int get()=when(this) {
 val MailStyle.accent: Color get()=palette.accent
 val MailStyle.navAccent: Color get()=if(this==MailStyle.COZY)Color(0xFF356331)else accent
 
+@Composable internal fun inboxListColor(): Color {
+    val colors = MaterialTheme.colorScheme
+    return if (LocalMailStyle.current == MailStyle.STANDARD) colors.surface else colors.surfaceContainer
+}
+
 // Contextual actions replace the toolbar's content, not its layout footprint.
 internal val DecorativeHeaderHeight=112.dp
 
