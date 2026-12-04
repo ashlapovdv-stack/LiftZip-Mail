@@ -105,7 +105,7 @@ class InboxScrollConnection(private val controller: InboxChromeController,privat
     }}
     Layout(modifier=modifier.clipToBounds(),content={
         Box(Modifier.graphicsLayer{alpha=fraction().coerceIn(0f,1f)}){header()}
-        Box(Modifier.background(MaterialTheme.colorScheme.surface).clipToBounds()){list(insets)}
+        Box(Modifier.background(inboxListColor()).clipToBounds()){list(insets)}
         Box{bottom()}
         Box{overlay()}
     }){children,constraints->

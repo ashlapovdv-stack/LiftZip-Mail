@@ -63,7 +63,7 @@ class InboxRowAppearanceDeviceTest {
                     val rowBackground=if(style.value==MailStyle.STANDARD)colors.surface else colors.surfaceContainer
                     SideEffect{background=rowBackground}
                     Column(Modifier.fillMaxWidth()) {
-                        MailRow(read,account,{}, {},false,false,{starred=read.id},false,null,first=true)
+                        MailRow(read,account,{}, {},false,false,{starred=read.id},false,null)
                         MailRow(unread,longAccount,{}, {},false,false,{starred=unread.id},false,null,last=true)
                     }
                 }

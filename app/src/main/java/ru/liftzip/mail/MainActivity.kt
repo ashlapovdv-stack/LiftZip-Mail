@@ -807,7 +807,7 @@ private val Paper=Color(0xFFF8F9F6)
                             MailRow(m,s.accounts.find{it.id==m.accountId},onOpen={if(selectionMode)toggle(m.id)else {memory.rememberPosition();onOpen(m)}},
                                 onSelect=({toggle(m.id)}).takeUnless{s.startupInbox},selectionMode=selectionMode,checked=m.id in selected,
                                 onStar={onStar(m)},busy=s.busy || s.startupInbox,contactPhotos=contactPhotos,
-                                first=index==0,last=index==visible.lastIndex,folderLabel=if(query.isBlank())null else FolderRules.searchLabel(m,s.folders))
+                                last=index==visible.lastIndex,folderLabel=if(query.isBlank())null else FolderRules.searchLabel(m,s.folders))
                         }
                         if(query.isNotBlank() && !searchPending && s.moreSearchResults)item(key="more-search") {
                             TextButton(onClick=onMoreSearch,modifier=Modifier.fillMaxWidth()){Text("Показать ещё")}
@@ -839,20 +839,13 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
 @Composable internal fun MailRow(
     m: MailItem, account: MailAccount?, onOpen: ()->Unit, onSelect: (() -> Unit)?,
     selectionMode: Boolean, checked: Boolean, onStar: ()->Unit, busy: Boolean,
-    contactPhotos: ContactPhotoCache?, first: Boolean=false, last: Boolean=false, folderLabel: String?=null
+    contactPhotos: ContactPhotoCache?, last: Boolean=false, folderLabel: String?=null
 ) {
     val colors=MaterialTheme.colorScheme
-    val decorative=LocalMailStyle.current!=MailStyle.STANDARD
-    val listBackground=if(decorative)colors.surfaceContainer else colors.surface
+    val listBackground=inboxListColor()
     val background=if(checked)colors.primaryContainer else listBackground
     val ink=if(checked)colors.onPrimaryContainer else colors.onSurface
     val secondaryInk=lerp(if(checked)colors.onPrimaryContainer else colors.onSurfaceVariant,background,0.18f)
-    val frame=if(decorative) {
-        val top=if(first)20.dp else 0.dp
-        val bottom=if(last)20.dp else 0.dp
-        Modifier.padding(horizontal=11.dp).clip(RoundedCornerShape(
-            topStart=top,topEnd=top,bottomStart=bottom,bottomEnd=bottom))
-    } else Modifier
     val mailboxColor=accountColor(account)
     val date=remember(m.date,System.currentTimeMillis()/60_000L){displayDate(m.date)}
     val sender=remember(m.sender,m.senderEmail) {
@@ -861,7 +854,7 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
     val snippet=remember(m.body){MailContent.snippet(m.body)}
     val messageWeight=if(m.unread)FontWeight.SemiBold else FontWeight.Normal
 
-    Column(frame.fillMaxWidth().background(background).testTag("mail-row:${m.id}")
+    Column(Modifier.fillMaxWidth().background(background).testTag("mail-row:${m.id}")
         .combinedClickable(onClick=onOpen,onLongClick=onSelect,onLongClickLabel="Выделить письмо")
         .semantics{stateDescription=if(m.unread)"Не прочитано" else "Прочитано";selected=checked}) {
         Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=13.dp),

@@ -42,6 +42,9 @@ class NatureThemesDeviceTest {
         for(selected in listOf(MailStyle.BUSINESS,MailStyle.COZY)+nature) {
             rule.runOnIdle{style.value=selected};rule.waitForIdle()
             val bounds=rule.onNodeWithTag("mail-row:nature-1").fetchSemanticsNode().boundsInRoot
+            val listBounds=rule.onNodeWithTag("inbox-list").fetchSemanticsNode().boundsInRoot
+            assertEquals("Row must reach the left list edge in $selected",listBounds.left,bounds.left,1f)
+            assertEquals("Row must reach the right list edge in $selected",listBounds.right,bounds.right,1f)
             assertEquals("Appearance must not rescale rows",baseline.width,bounds.width,1f)
             assertEquals("Appearance must not rescale rows",baseline.height,bounds.height,1f)
             if(selected!=MailStyle.COZY)saveDeviceScreenshot(rule,"style-${selected.key}")
