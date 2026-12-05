@@ -507,7 +507,7 @@ private val Paper=Color(0xFFF8F9F6)
     readLocalInboxPage: (suspend (String?,LocalInboxCursor?,Int)->LocalInboxPage)?=null,
     onMoreSearch: () -> Unit = {}, onRetrySearch: () -> Unit = {},
     readLocalFolderPage: (suspend (String?,FolderRole?,String?,LocalInboxCursor?,Int)->LocalInboxPage)?=null,
-    readLocalInboxIds: (suspend (String?)->Set<String>)?=null,onHistory: (() -> Unit)?=null) {
+    readLocalInboxIds: (suspend (String?)->Set<String>?)?=null,onHistory: (() -> Unit)?=null) {
     val style=LocalMailStyle.current
     val navigationAccent=if(isSystemInDarkTheme())MaterialTheme.colorScheme.primary else style.navAccent
     val contactPhotos=rememberContactPhotos()
@@ -664,7 +664,7 @@ private val Paper=Color(0xFFF8F9F6)
         if(usesLocalPages && inboxView && readLocalInboxIds!=null) {
             val before=checked
             scope.launch {
-                val ids=readLocalInboxIds(accountId)
+                val ids=readLocalInboxIds(accountId) ?: return@launch
                 if(checked===before) {bulkInboxIds=ids;checked=ArrayList(ids)}
             }
         } else {

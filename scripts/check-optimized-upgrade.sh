@@ -86,3 +86,15 @@ copy_history_files "$fixture/upgraded"
 python3 scripts/upgrade-history-fixture.py verify "$fixture/upgraded"
 echo "Verified archived body, pending UID, flags, disabled account, paused selection, mobile policy and theme." >> "$report"
 echo "Signed release upgrade from build $previous_code to $code retained app data and launched." >> "$report"
+
+apksigner=$(find "${ANDROID_HOME:?}/build-tools" -name apksigner -type f | sort -V | tail -1)
+certificate() {
+    "$apksigner" verify --print-certs "$1" |
+        sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+}
+prior_certificate=$(certificate "$previous")
+current_certificate=$(certificate "$optimized")
+test -n "$current_certificate"
+test "$prior_certificate" = "$current_certificate"
+echo "Certificate SHA-256 $current_certificate" >> "$report"
+sha256sum "$optimized" >> "$report"

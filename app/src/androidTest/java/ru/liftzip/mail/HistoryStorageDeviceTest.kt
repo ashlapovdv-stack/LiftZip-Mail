@@ -54,6 +54,22 @@ class HistoryStorageDeviceTest {
         }
     }
 
+    @Test fun freshInventoryRemovesLegacyAliasesThatNeverEnteredTheArchive() = withHistoryTestContext { context ->
+        val deleted = mail(4,"old-sent-id")
+        val current = mail(5)
+        val localDraft = mail(0,"local-draft").copy(validity=0,localFolder="drafts",body="local draft")
+        LocalStore(context).use { db ->
+            db.putAccount(account)
+            db.putMessages(listOf(deleted,current,localDraft))
+            db.archive.discover("a",listOf(folder),1)
+            assertEquals(setOf(deleted.id),db.archive.inventory(folder,12,listOf(ArchiveUid(5,true,false)),2))
+            assertNull(db.message(deleted.id))
+            assertEquals(localDraft.body,db.message(localDraft.id)?.body)
+            assertEquals(current.body,db.message(current.id)?.body)
+            assertFalse(deleted.id in db.search("сохранённый") {})
+        }
+    }
+
     @Test fun partialCacheFailureAndRetryAreIndependentAcrossRestarts() = withHistoryTestContext { context ->
         val partial=mail(3).copy(body="начало [Показана часть длинного письма]")
         LocalStore(context).use { db ->

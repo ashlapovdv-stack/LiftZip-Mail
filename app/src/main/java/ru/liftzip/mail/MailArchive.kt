@@ -21,7 +21,7 @@ data class ArchiveStatus(val mobile: Boolean = false, val accounts: Map<String,A
 internal data class ArchiveHitPage(val ids: Set<String>, val more: Boolean)
 
 /** The archive owns server identities and searchable text. Reader-cache eviction and list paging
- * do not affect it. Only the headers of actual search hits enter the normal mail list. */
+ * do not affect it. Search and list pages only read the headers they need. */
 internal class MailArchive(private val store: LocalStore) {
     companion object {
         fun create(db: SQLiteDatabase) {
@@ -207,7 +207,7 @@ internal class MailArchive(private val store: LocalStore) {
             for(id in local) {
                 val item=store.storedMessage(id) ?: continue
                 if(!item.contentCached || item.uid in result || key(item) !in batch ||
-                    "[Показана часть длинного письма]" in item.body || "[Показана часть длинного письма]" in item.htmlBody) continue
+                    TRUNCATED_MAIL_TEXT in item.body || TRUNCATED_MAIL_TEXT in item.htmlBody) continue
                 if(save(item.copy(id=key(item)))) result.add(item.uid)
             }
         }
@@ -215,7 +215,7 @@ internal class MailArchive(private val store: LocalStore) {
     }
 
     fun save(message: MailItem): Boolean {
-        val header=store.encodeMessage(MailContent.preview(message).copy(contentCached=false,previewOnly=false,
+        val header=store.encodeMessage(MailContent.preview(message.copy(contentCached=false)).copy(previewOnly=false,
             searchOnly=true,outgoing=emptyList(),forwarding=null)).toString()
         val searchable=MailContent.searchText(HeaderText.decode(message.sender),message.senderEmail,
             HeaderText.decode(message.subject),message.body,HeaderText.recipients(message.recipients),HeaderText.recipients(message.cc),message.bcc)

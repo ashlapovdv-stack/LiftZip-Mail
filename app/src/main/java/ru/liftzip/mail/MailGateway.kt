@@ -108,11 +108,11 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
         try { session(a).getTransport("smtp").use { transport->GoogleMailAuth.withCredential(context,a,password){transport.connect(a.smtpHost,a.smtpPort,a.username,it)} } }
         catch(e: Exception) { throw MailConnectionException("Исходящая почта SMTP",a.smtpHost,a.smtpPort,e) }
     }
-    fun inbox(a: MailAccount,password: String,cached: List<MailItem> = emptyList(),loadOlder: Boolean=false,
-        pageSize: Int=InboxPaging.PAGE_SIZE,folderPath: String="INBOX",role: FolderRole=FolderRole.INBOX,checkCancelled: ()->Unit={}): InboxPage = store(a,password,fast=!loadOlder).use { store->
+    fun inbox(a: MailAccount,password: String,cached: List<MailItem> = emptyList(),
+        pageSize: Int=InboxPaging.PAGE_SIZE,folderPath: String="INBOX",role: FolderRole=FolderRole.INBOX,checkCancelled: ()->Unit={}): InboxPage = store(a,password,fast=true).use { store->
         val folder=store.getFolder(folderPath) as IMAPFolder
         folder.open(Folder.READ_ONLY)
-        try { inboxPage(a,folder,cached,loadOlder,pageSize,folderPath,role,checkCancelled) }
+        try { inboxPage(a,folder,cached,pageSize,folderPath,role,checkCancelled) }
         finally { folder.close(false) }
     }
 
@@ -129,7 +129,7 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
                     val inbox=connection.getFolder("INBOX") as IMAPFolder
                     folder=inbox
                     inbox.open(Folder.READ_ONLY)
-                    inboxPage(a,inbox,cached,false,InboxPaging.PAGE_SIZE,"INBOX",FolderRole.INBOX){coroutine.ensureActive()}
+                    inboxPage(a,inbox,cached,InboxPaging.PAGE_SIZE,"INBOX",FolderRole.INBOX){coroutine.ensureActive()}
                 }
             }
             val candidates=NotificationPreview.candidates(page,cursor)
@@ -163,26 +163,20 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
         }
     }
 
-    private fun inboxPage(a: MailAccount,folder: IMAPFolder,cached: List<MailItem>,loadOlder: Boolean,pageSize: Int,
+    private fun inboxPage(a: MailAccount,folder: IMAPFolder,cached: List<MailItem>,pageSize: Int,
         folderPath: String,role: FolderRole,checkCancelled: ()->Unit): InboxPage {
         val count=folder.messageCount
         if(count==0)return InboxPage(emptyList(),InboxHistory(0,false,0),folder.uidValidity)
         // UID, unlike sequence number, survives arrivals and deletions between sessions.
         val sameFolder=cached.filter{it.validity==folder.uidValidity && it.uid>0 && it.remoteFolder.equals(folderPath,true)}
-        val oldestUid=InboxPaging.oldestWindowUid(sameFolder,role)
-        // History pages fetch only the next batch, not all previously downloaded bodies/headers.
-        val retained=if(oldestUid==null)emptyList() else if(loadOlder) {
-            folder.getMessageByUID(oldestUid)?.let{listOf(it)} ?: folder.getMessagesByUID(oldestUid,UIDFolder.LASTUID)
-                .filter{folder.getUID(it)>=oldestUid}.take(1)
-        } else folder.getMessagesByUID(oldestUid,UIDFolder.LASTUID).filter{folder.getUID(it)>=oldestUid}
-        val messages=if(retained.isEmpty()) {
-            val range=InboxPaging.latest(count,pageSize)!!
+        // Poll recent known UIDs plus every arrival since that window. Historical backfill
+        // belongs to the archive even when an earlier app version cached the entire inbox.
+        val oldestUid=InboxPaging.oldestWindowUid(sameFolder,role,pageSize)
+        val retained=oldestUid?.let{uid->folder.getMessagesByUID(uid,UIDFolder.LASTUID).filter{folder.getUID(it)>=uid}}.orEmpty()
+        val messages=retained.ifEmpty {
+            val range=requireNotNull(InboxPaging.latest(count,pageSize))
             folder.getMessages(range.first,range.last).toList()
-        } else if(loadOlder) {
-            val range=InboxPaging.older(retained.minOf{it.messageNumber},pageSize)
-                ?:return InboxPage(emptyList(),InboxHistory(count,false),folder.uidValidity)
-            folder.getMessages(range.first,range.last).toList()
-        } else retained
+        }
         val cachedByUid=sameFolder.associateBy { it.uid }
         folder.fetch(messages.toTypedArray(),FetchProfile().apply {add(FetchProfile.Item.FLAGS);add(UIDFolder.FetchProfileItem.UID)})
         val unknown=messages.filter{cachedByUid[folder.getUID(it)]?.internetMessageId.isNullOrBlank()}
@@ -192,14 +186,10 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
             (m as? IMAPMessage)?.setPeek(true)
             val uid=folder.getUID(m)
             val existing=cachedByUid[uid]
-            if(!loadOlder && existing!=null)return@map existing.copy(searchOnly=false,internetMessageId=existing.internetMessageId.ifBlank{(m as? MimeMessage)?.messageID.orEmpty()},localFolder=FolderRules.local(role),unread=!m.isSet(Flags.Flag.SEEN),starred=m.isSet(Flags.Flag.FLAGGED),answered=existing.answered || m.isSet(Flags.Flag.ANSWERED),forwarded=existing.forwarded || m.flags.contains("\$Forwarded"))
-            val reused=existing?.takeIf{it.contentCached}
-            // Pagination must advance even if a particular MIME body cannot be read.
-            val content=if(reused!=null)DecodedMail(reused.body,reused.attachments) else DecodedMail("",emptyList())
-            if(existing!=null)return@map existing.copy(searchOnly=false,localFolder=FolderRules.local(role),body=content.text,attachments=content.attachments,unread=!m.isSet(Flags.Flag.SEEN),starred=m.isSet(Flags.Flag.FLAGGED),answered=existing.answered || m.isSet(Flags.Flag.ANSWERED),forwarded=existing.forwarded || m.flags.contains("\$Forwarded"),previewOnly=reused?.previewOnly?:false,contentCached=reused!=null)
+            if(existing!=null)return@map existing.copy(searchOnly=false,internetMessageId=existing.internetMessageId.ifBlank{(m as? MimeMessage)?.messageID.orEmpty()},localFolder=FolderRules.local(role),unread=!m.isSet(Flags.Flag.SEEN),starred=m.isSet(Flags.Flag.FLAGGED),answered=existing.answered || m.isSet(Flags.Flag.ANSWERED),forwarded=existing.forwarded || m.flags.contains("\$Forwarded"))
             envelope(a, folder, m, role, uid)
         }
-        val unread=if(loadOlder)null else folder.unreadMessageCount.takeIf{it>=0}
+        val unread=folder.unreadMessageCount.takeIf{it>=0}
         return InboxPage(items,InboxHistory(count,messages.minOf{it.messageNumber}>1,unread),folder.uidValidity)
     }
     private fun envelope(account: MailAccount, folder: IMAPFolder, message: Message, role: FolderRole, uid: Long): MailItem {

@@ -7,6 +7,16 @@ class ConcurrentSyncRulesTest {
     private fun account(id: String,enabled: Boolean=true)=MailAccount(id=id,name=id,email="$id@example.com",provider=Provider.CUSTOM,imapHost="imap.example.com",smtpHost="smtp.example.com",enabled=enabled)
     private fun mail(id: String,uid: Long=10,validity: Long=1,accountId: String="a")=MailItem(id,accountId,uid,validity,sender="Sender",senderEmail="sender@example.com",recipients="recipient@example.com",subject="Subject",body="full text",date=uid,unread=true)
 
+    @Test fun legacyHistoryDoesNotExpandThePollWindowOrLoseExistingBodies() {
+        val cached=(1L..150L).map{mail("m$it",it)}
+        val lower=InboxPaging.oldestWindowUid(cached,FolderRole.INBOX)
+        assertEquals(51L,lower)
+        val recent=cached.drop(50).filterNot{it.uid==60L}
+        val page=InboxPage(recent,InboxHistory(149,true),1L)
+        val merged=SyncRules.checkedPage(cached,cached,page,emptySet())
+        assertEquals(cached.filterNot{it.uid==60L}.map{it.id},merged.map{it.id})
+        assertTrue(merged.first().contentCached)
+    }
     @Test fun aCompletedPollKeepsOlderMessagesLoadedByHistoryMeanwhile() {
         val captured=listOf(mail("latest",100))
         val current=listOf(mail("older",90))+captured

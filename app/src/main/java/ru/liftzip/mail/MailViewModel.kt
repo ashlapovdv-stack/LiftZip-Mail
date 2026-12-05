@@ -141,7 +141,10 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
 
     internal suspend fun localFolderPage(accountId: String?,role: FolderRole?,path: String?,after: LocalInboxCursor?,limit: Int)=
         repo.localFolderPage(accountId,role,path,after,limit)
-    internal suspend fun localInboxIds(accountId: String?)=repo.localInboxIds(accountId)
+    internal suspend fun localInboxIds(accountId: String?): Set<String>? = try {
+        repo.localInboxIds(accountId)
+    } catch(e: CancellationException) { throw e }
+    catch(e: Exception) { notice(friendlyError(e),error=true);null }
 
     fun search(text: String, accountId: String?, scope: MailFolder) {
         val previous = query.value
@@ -155,7 +158,7 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
     fun retrySearch() { query.update { it.copy(attempt = it.attempt + 1) } }
     suspend fun messageForOpening(id: String): MailItem? {
         val snapshot=repo.snapshot.value
-        val item=snapshot.messages.firstOrNull { it.id==id } ?: repo.cachedMessage(id)
+        val item=snapshot.messages.firstOrNull { it.id==id } ?: repo.cachedHeader(id)
         return item?.takeUnless { it.pendingDelete }
     }
     suspend fun notificationMessage(id: String)=repo.cachedMessage(id)

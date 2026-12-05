@@ -27,7 +27,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -149,7 +148,15 @@ class MailRepository internal constructor(private val context: Context, private 
         val accounts=db.accounts()
         val actions=db.actions()
         state.value=buildSnapshot(accounts,actions,ActionRules.overlay(messages?:db.messages(),actions))
-        notifications.reconcile(SyncRules.activeMessages(state.value.messages,accounts,null),arrived,accounts){id->db.message(id)?.let(NotificationRules::body)}
+        val priority=notifications.contentPriorityIds()+arrived
+        val candidates=SyncRules.activeMessages(state.value.messages,accounts,null)
+        val prepared=if(priority.isEmpty())candidates else candidates.map{message->
+            if(message.id in priority && !message.contentCached && message.notificationPreview.isBlank() && db.archive.hasBody(message))
+                message.copy(contentCached=true) else message
+        }
+        notifications.reconcile(prepared,arrived,accounts){id->db.message(id)?.let{message->
+            NotificationRules.body(if(message.contentCached)message else archiveText(message) ?: message)
+        }}
     }
     suspend fun load(): Unit=withContext(Dispatchers.IO){
         val coroutine=currentCoroutineContext()
@@ -237,14 +244,23 @@ class MailRepository internal constructor(private val context: Context, private 
         val missing=ids-known.mapTo(hashSetOf()){it.id}
         return (known+missing.mapNotNull(db::message)).filterNot{it.pendingDelete}
     }
+    private fun completeReaderCache(item: MailItem)=item.contentCached &&
+        TRUNCATED_MAIL_TEXT !in item.body && TRUNCATED_MAIL_TEXT !in item.htmlBody
+    internal suspend fun cachedHeader(id: String): MailItem?=withContext(Dispatchers.IO){
+        db.archive.header(id) ?: db.message(id)?.let(MailContent::preview)
+    }
     suspend fun cachedMessage(id: String): MailItem?=withContext(Dispatchers.IO){db.message(id)?.let{
-        if(it.contentCached)it else archiveText(it) ?: it.copy(previewOnly=true)
+        if(completeReaderCache(it))it else archiveText(it) ?: it.copy(previewOnly=!it.contentCached)
     }}
     suspend fun message(id: String): MailItem?=withContext(Dispatchers.IO){
         val initial=db.message(id)?:return@withContext null
         coordinator.content(contentKey(initial)){
         val cached=db.message(id)?:return@content null
-        if(!cached.contentCached)archiveText(cached)?.let{return@content it}
+        val archived=if(!completeReaderCache(cached))archiveText(cached) else null
+        // Older archives kept only text. Show it immediately offline and restore rich rendering
+        // on an explicit open when the server is reachable.
+        if(archived!=null && (!MailContent.needsRenderUpdate(archived) || !MailNotifications.access(context).connected))
+            return@content archived
         if(cached.contentCached && MailContent.needsRenderUpdate(cached) && !MailNotifications.access(context).connected)
             return@content cached
         if(cached.contentCached && !MailContent.needsRenderUpdate(cached)){
@@ -267,7 +283,7 @@ class MailRepository internal constructor(private val context: Context, private 
                 val result=full.copy(searchOnly=now.searchOnly,unread=now.unread,starred=now.starred,localFolder=now.localFolder,answered=full.answered || now.answered,forwarded=full.forwarded || now.forwarded)
                 db.putMessage(result.copy(cachedAt=System.currentTimeMillis()));StorageWorker.enqueue(context);refresh(messages=state.value.messages.map{if(it.id==id)MailContent.preview(result)else it});result
             })?:error("Включите ящик в меню, чтобы загрузить текст письма.")
-        }catch(e: CancellationException){throw e}catch(e: Exception){if(cached.contentCached)cached else archiveText(cached) ?: throw e}
+        }catch(e: CancellationException){throw e}catch(e: Exception){archived ?: if(cached.contentCached)cached else throw e}
     }}
     internal suspend fun localInboxPage(accountId: String?,after: LocalInboxCursor?,limit: Int): LocalInboxPage = withContext(Dispatchers.IO) {
         require(limit in 1 until Int.MAX_VALUE)
@@ -282,7 +298,8 @@ class MailRepository internal constructor(private val context: Context, private 
         coordinator.data {
             val accounts=accountId?.let(::setOf)?:state.value.accounts.enabledIds()
             val ordinary=FolderRules.display(state.value.messages).filter{it.localFolder=="inbox" && it.accountId in accounts}
-            db.archiveInboxIds(accounts)+ordinary.map{it.id}
+            val pending=state.value.actions.filter{it.active && ActionRules.folderMove(it.kind)}.map{it.messageId}.toSet()
+            (db.archiveInboxIds(accounts)+ordinary.map{it.id})-pending
         }
     }
 
@@ -514,6 +531,8 @@ class MailRepository internal constructor(private val context: Context, private 
                                 coordinator.data {
                                     if(!current())return@data emptyList()
                                     removeArchivedRows(db.archive.discover(id,folders,now))
+                                    reconcileFolderList(id,folders)
+                                    syncPrefs.edit().putLong("folders-listed:$id",now).apply()
                                     val turns=db.archive.turns(id)
                                     folders.filter{f->val coverage=old.folders[f.path]
                                         f.path !in blockedFolders[id].orEmpty() &&
@@ -593,8 +612,13 @@ class MailRepository internal constructor(private val context: Context, private 
         val reused=mutableSetOf<Long>()
         for(uid in candidates) {
             currentCoroutineContext().ensureActive()
-            if(!coordinator.data{current()})return false
-            coordinator.data{if(current())reused.addAll(db.archive.reuseCached(folder,remote.validity,listOf(uid)))}
+            val active=coordinator.data {
+                if(current()){
+                    reused.addAll(db.archive.reuseCached(folder,remote.validity,listOf(uid)))
+                    true
+                }else false
+            }
+            if(!active)return false
         }
         val missing=candidates.filterNot(reused::contains)
         if(missing.isEmpty())return true
@@ -615,7 +639,10 @@ class MailRepository internal constructor(private val context: Context, private 
                     val full=envelope?.let{remote.read(uid,it){owner.ensureActive()}}
                     coordinator.data {
                         if(current()) {
-                            if(full==null)removeArchivedRows(db.archive.gone(key)) else db.archive.save(full)
+                            if(full==null)removeArchivedRows(db.archive.gone(key)) else {
+                                db.archive.save(full)
+                                if(key in notifications.contentPriorityIds())refresh(messages=state.value.messages)
+                            }
                             advanced=true
                         }
                     }
@@ -1233,6 +1260,17 @@ class MailRepository internal constructor(private val context: Context, private 
         }}catch(e: Exception){if(!queued)queueFiles.removeUris(frozen.attachments.map{it.uri}.toSet());throw e}
         wakeActions()
     }
+    /** Both the archive LIST and ordinary folder discovery update the same drawer metadata. */
+    private fun reconcileFolderList(id: String,folders: List<ServerFolder>) {
+        val existing=db.folders().filter{it.accountId==id}.associateBy{it.path}
+        val updated=folders.map{f->existing[f.path]?.let{f.copy(total=it.total,unread=it.unread,validity=it.validity,hasOlder=it.hasOlder,checkedAt=it.checkedAt,syncing=it.syncing,error=it.error)}?:f}
+        val removed=existing.keys-folders.map{it.path}.toSet()
+        val obsolete=state.value.messages.filter{it.accountId==id && FolderRules.remote(it) && it.remoteFolder in removed}.map{it.id}.toSet()
+        if(updated.associateBy{it.path}!=existing || obsolete.isNotEmpty()) {
+            db.replaceFolders(id,updated,obsolete)
+            refresh(messages=state.value.messages.filter{it.id !in obsolete})
+        }
+    }
     suspend fun discoverFolders(accountId: String?=null,maxAgeMs: Long=0)=withContext(Dispatchers.IO) {
         val ids=state.value.accounts.filter{it.enabled && (accountId==null || it.id==accountId)}.map{it.id}
         for(id in ids) {
@@ -1245,14 +1283,7 @@ class MailRepository internal constructor(private val context: Context, private 
             val folders=runInterruptible{gateway.folders(a,vault.open(a.id,a.secret))}
             coordinator.data {
                 if(coordinator.version(a.id)!=version || db.accounts().none{it.id==a.id && it.enabled})return@data
-                val existing=db.folders().filter{it.accountId==a.id}.associateBy{it.path}
-                val updated=folders.map{f->existing[f.path]?.let{f.copy(total=it.total,unread=it.unread,validity=it.validity,hasOlder=it.hasOlder,checkedAt=it.checkedAt,syncing=it.syncing,error=it.error)}?:f}
-                val removed=existing.keys-folders.map{it.path}.toSet()
-                val obsolete=state.value.messages.filter{it.accountId==a.id && FolderRules.remote(it) && it.remoteFolder in removed}.map{it.id}.toSet()
-                if(updated.associateBy{it.path}!=existing || obsolete.isNotEmpty()) {
-                    db.replaceFolders(a.id,updated,obsolete)
-                    refresh(messages=state.value.messages.filter{it.id !in obsolete})
-                }
+                reconcileFolderList(a.id,folders)
                 syncPrefs.edit().putLong("folders-listed:$id",System.currentTimeMillis()).apply()
             }
         }
@@ -1273,7 +1304,7 @@ class MailRepository internal constructor(private val context: Context, private 
         state.value = state.value.copy(folders = db.folders())
     }
 
-    suspend fun syncFolder(accountId: String,path: String,older: Boolean=false)=withContext(Dispatchers.IO){folderLocks.computeIfAbsent(accountId+"|"+path){Mutex()}.withLock {
+    suspend fun syncFolder(accountId: String,path: String)=withContext(Dispatchers.IO){folderLocks.computeIfAbsent(accountId+"|"+path){Mutex()}.withLock {
         var folder: ServerFolder?=null
         val coroutine = currentCoroutineContext()
         try {
@@ -1287,7 +1318,7 @@ class MailRepository internal constructor(private val context: Context, private 
                 publishFolderState()
                 captured.copy(cached=cache) to f
             },fetch={(r,f)->runInterruptible {
-                gateway.inbox(r.account,vault.open(accountId,r.account.secret),r.cached,loadOlder=older,pageSize=100,folderPath=f.path,role=f.role) {
+                gateway.inbox(r.account,vault.open(accountId,r.account.secret),r.cached,pageSize=100,folderPath=f.path,role=f.role) {
                     coroutine.ensureActive()
                 }
             }},commit={(r,f),page->
@@ -1309,7 +1340,9 @@ class MailRepository internal constructor(private val context: Context, private 
                     }else if(m.id in protectedIds && current!=null)withBody.copy(unread=current.unread,starred=current.starred)else withBody
                 }
                 val ids=incoming.map{it.id}.toSet()
-                val merged=now.filter{(older || it.searchOnly && page.history.total!=0) && it.validity==page.validity && it.id !in ids}+incoming
+                val firstUid=page.messages.minOfOrNull{it.uid}
+                val merged=now.filter{it.validity==page.validity && it.id !in ids && page.history.total!=0 &&
+                    (it.searchOnly || page.history.hasOlder && firstUid!=null && it.uid<firstUid)}+incoming
                 val latest=db.folders().find{it.accountId==accountId && it.path==path}?:return@request
                 val updated=latest.copy(total=page.history.total,unread=page.history.unread?:latest.unread,validity=page.validity?:0,hasOlder=page.history.hasOlder,
                     checkedAt=System.currentTimeMillis(),syncing=false,error="")

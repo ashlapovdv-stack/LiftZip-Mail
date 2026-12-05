@@ -38,7 +38,8 @@ object SyncRules {
         val firstUid = page.messages.minOfOrNull { it.uid }
         val lastUid = page.messages.maxOfOrNull { it.uid }
         val knownSparse = captured.filter { it.searchOnly }.mapTo(hashSetOf()) { it.id }
-        val keep=current.filter{it.validity==validity && it.id !in ids && (it.localFolder=="unread-cache" || it.id !in knownWindow) &&
+        val keep=current.filter{it.validity==validity && it.id !in ids && (it.localFolder=="unread-cache" || it.id !in knownWindow ||
+            page.history.hasOlder && firstUid!=null && it.uid<firstUid) &&
             !(it.id in knownSparse && firstUid != null && lastUid != null && it.uid in firstUid..lastUid)}
         return keep+page.messages.map{latestContent(it,byId[it.id],it.id in protected)}
     }
