@@ -409,7 +409,7 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
                         require(validity>0){"Сервер не сообщил версию папки."}
                         visit(target,ArchiveMailbox(reader,folder,validity){message,uid->envelope(account,folder,message,target.role,uid)})
                     }finally{reader.call{if(folder.isOpen)folder.close(false)}}
-                }catch(e: CancellationException){throw e}catch(e: Exception){failed(e);if(!connection.isConnected)break}
+                }catch(e: CancellationException){throw e}catch(e: Exception){failed(ArchiveFolderFailure(target.path,e));if(!connection.isConnected)break}
             }
         }finally {
             reader.close()
@@ -574,3 +574,5 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
         }
     }
 }
+
+internal class ArchiveFolderFailure(val path: String,val failure: Exception) : Exception("$path: ${failure.message.orEmpty()}",failure)

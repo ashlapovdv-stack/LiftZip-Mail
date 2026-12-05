@@ -119,6 +119,9 @@ class UnifiedHistoryDeviceTest {
                     val second = repo.localInboxPage(owner.id, requireNotNull(first.next), LOCAL_INBOX_PAGE_SIZE)
                     assertEquals((total downTo total - 39).map(Int::toLong), first.items.map { it.uid })
                     assertEquals((total - 40 downTo total - 79).map(Int::toLong), second.items.map { it.uid })
+                    val sentPage = repo.localFolderPage(owner.id, FolderRole.SENT, null, null, LOCAL_INBOX_PAGE_SIZE)
+                    assertEquals(listOf(moved.id), sentPage.items.map { it.id })
+                    assertEquals(special.body, repo.message(sentPage.items.single().id)?.body)
                     for (term in listOf("TQ721", "inspector17", "dispatch44", "ЖК873")) {
                         val page = repo.localSearch(MailboxQuery(term, owner.id))
                         assertEquals(term, setOf(moved.id), page.ids)
@@ -128,7 +131,8 @@ class UnifiedHistoryDeviceTest {
                     assertTrue(MailContent.canDisplay(opened))
                     assertEquals(special.body, opened.body)
                     assertFalse(opened.unread)
-                    assertTrue("The UI snapshot swallowed the archive", repo.snapshot.value.messages.size < total / 10)
+                    assertTrue("The UI retained rows outside the visible page",
+                        repo.snapshot.value.messages.size <= LOCAL_INBOX_PAGE_SIZE + 1)
                 } finally {
                     StrictMode.setThreadPolicy(before)
                 }

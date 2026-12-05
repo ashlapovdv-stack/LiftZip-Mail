@@ -1,6 +1,7 @@
 package ru.liftzip.mail
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,17 +12,17 @@ import kotlinx.coroutines.supervisorScope
 internal object ArchivePriority {
     private val lock = Any()
     private val foregroundRequests = MutableStateFlow(0)
-    private var download: kotlinx.coroutines.Job? = null
+    private val downloads = mutableSetOf<Job>()
 
     private class Preempted : CancellationException("Проверка и отправка почты имеют приоритет")
 
     inline fun <T> foreground(block: () -> T): T {
         val active = synchronized(lock) {
             foregroundRequests.value++
-            download
+            downloads.toList()
         }
         try {
-            active?.cancel(Preempted())
+            active.forEach { it.cancel(Preempted()) }
             return block()
         } finally {
             synchronized(lock) { foregroundRequests.value-- }
@@ -35,7 +36,7 @@ internal object ArchivePriority {
             foregroundRequests.first { it == 0 }
             val admitted = synchronized(lock) {
                 if (foregroundRequests.value == 0) {
-                    download = task
+                    downloads.add(task)
                     true
                 } else false
             }
@@ -46,7 +47,7 @@ internal object ArchivePriority {
         } catch (_: Preempted) {
             ArchiveWork.MORE
         } finally {
-            synchronized(lock) { if (download === task) download = null }
+            synchronized(lock) { downloads.remove(task) }
         }
     }
 }

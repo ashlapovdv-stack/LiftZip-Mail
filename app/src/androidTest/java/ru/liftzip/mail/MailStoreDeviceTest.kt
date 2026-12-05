@@ -43,8 +43,9 @@ class MailStoreDeviceTest {
             localFolder="remote-sent",body="Согласовали поставку. ".repeat(45)+"номер СЧ-5198")
         LocalStore(c).use { db ->
             db.putAccount(owner)
-            db.archive.discover("a",listOf(folder),1)
-            db.archive.inventory(folder,7,listOf(ArchiveUid(18,false,false)),2)
+            val now=System.currentTimeMillis()
+            db.archive.discover("a",listOf(folder),now)
+            db.archive.inventory(folder,7,listOf(ArchiveUid(18,false,false)),now)
             db.archive.save(saved)
         }
         val repo=MailRepository(c)
@@ -398,7 +399,7 @@ class MailStoreDeviceTest {
                 } finally {legacy.endTransaction()}
                 legacy.version=3
             }
-            assertEquals(5,db.readableDatabase.version)
+            assertEquals(6,db.readableDatabase.version)
             val query="p-401 ТАКТОР-дэ supplier@"
             val before=List(5){measuredSearch(query)}.sortedBy{it.third}[2]
             assertEquals(setOf(target.id),before.first)
@@ -465,7 +466,7 @@ class MailStoreDeviceTest {
             val m=message().copy(body="Complete old body. "+"long text ".repeat(100))
             legacy.execSQL("INSERT INTO messages VALUES(?,?,?,?)",arrayOf(m.id,m.accountId,m.localFolder,helper.encodeMessage(m).toString()))
             legacy.version=1;legacy.close()
-            assertEquals(5,helper.readableDatabase.version)
+            assertEquals(6,helper.readableDatabase.version)
             assertEquals("encrypted-old-secret",helper.accounts().single().secret)
             assertEquals(m.body,helper.message(m.id)?.body)
             assertTrue(helper.messages().single().body.length<=MailContent.PREVIEW_LENGTH)

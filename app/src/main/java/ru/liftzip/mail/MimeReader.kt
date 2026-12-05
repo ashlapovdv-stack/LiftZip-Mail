@@ -9,11 +9,12 @@ import java.nio.charset.Charset
 
 data class DecodedMail(val text: String, val attachments: List<Attachment>,val html: String="",val composer: ComposerSnapshot?=null)
 
+internal const val TRUNCATED_MAIL_TEXT = "[Показана часть длинного письма]"
+
 class MimeReader(private val checkCancelled: ()->Unit={},private val archiveText: Boolean=false,private val htmlToText: (String)->String=HtmlMail::text) {
     private val maxBytes=512*1024
-    private val truncatedText="[Показана часть длинного письма]"
-    private fun limitText(value: String)=if(!archiveText && value.length>maxBytes)value.take(maxBytes)+"\n\n$truncatedText" else value
-    private fun limitHtml(value: String)=if(value.length>maxBytes)value.take(maxBytes)+"<p>$truncatedText</p>" else value
+    private fun limitText(value: String)=if(!archiveText && value.length>maxBytes)value.take(maxBytes)+"\n\n$TRUNCATED_MAIL_TEXT" else value
+    private fun limitHtml(value: String)=if(value.length>maxBytes)value.take(maxBytes)+"<p>$TRUNCATED_MAIL_TEXT</p>" else value
     fun read(part: Part, path: String="root", depth: Int=0,draftId: String?=null): DecodedMail {
         checkCancelled()
         if(depth>12) return DecodedMail("[Часть письма не показана: слишком сложная структура]",emptyList())
@@ -72,9 +73,9 @@ class MimeReader(private val checkCancelled: ()->Unit={},private val archiveText
             }
             val text=String(buffer.toByteArray(),charset)
             checkCancelled()
-            val html=if(part.isMimeType("text/html"))HtmlMail.cleanSource(text)+(if(truncated)"<p>$truncatedText</p>" else "") else ""
+            val html=if(part.isMimeType("text/html"))HtmlMail.cleanSource(text)+(if(truncated)"<p>$TRUNCATED_MAIL_TEXT</p>" else "") else ""
             val clean=if(part.isMimeType("text/html"))htmlToText(html) else text
-            return DecodedMail(clean+(if(truncated && html.isBlank())"\n\n$truncatedText" else ""),emptyList(),html)
+            return DecodedMail(clean+(if(truncated && html.isBlank())"\n\n$TRUNCATED_MAIL_TEXT" else ""),emptyList(),html)
         }
         return DecodedMail("",emptyList())
     }

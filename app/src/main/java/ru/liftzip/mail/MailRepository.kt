@@ -245,6 +245,8 @@ class MailRepository internal constructor(private val context: Context, private 
         coordinator.content(contentKey(initial)){
         val cached=db.message(id)?:return@content null
         if(!cached.contentCached)archiveText(cached)?.let{return@content it}
+        if(cached.contentCached && MailContent.needsRenderUpdate(cached) && !MailNotifications.access(context).connected)
+            return@content cached
         if(cached.contentCached && !MailContent.needsRenderUpdate(cached)){
             val now=System.currentTimeMillis()
             // Reopening the same letter must not repeatedly serialize its complete HTML to SQLite.
@@ -426,7 +428,8 @@ class MailRepository internal constructor(private val context: Context, private 
 
     internal suspend fun archiveComplete(account: String): Boolean=withContext(Dispatchers.IO) {
         val coverage=db.archive.coverage(account)
-        coverage.complete && changedArchiveFolders(account,coverage).isEmpty() && archiveFresh(account,coverage)
+        coverage.complete && changedArchiveFolders(account,coverage).isEmpty() &&
+            (!MailNotifications.access(context).connected || archiveFresh(account,coverage))
     }
 
     private fun archiveFresh(account: String,coverage: ArchiveCoverage): Boolean {
@@ -467,6 +470,8 @@ class MailRepository internal constructor(private val context: Context, private 
         if(!archiveEnabled)return@withLock ArchiveWork.DONE
         val deadline=android.os.SystemClock.elapsedRealtime()+120_000
         archiveState.update{it.copy(running=true)}
+        val blockedAccounts=mutableSetOf<String>()
+        val blockedFolders=mutableMapOf<String,MutableSet<String>>()
         try {
             withTimeoutOrNull(145_000) {
                 do {
@@ -475,12 +480,13 @@ class MailRepository internal constructor(private val context: Context, private 
                     val start=(accounts.indexOfFirst{it.id==last}+1).coerceAtMost(accounts.size)
                     var more=false
                     var advanced=false
-                    var retry=false
+                    var retry=blockedAccounts.isNotEmpty() || blockedFolders.isNotEmpty()
                     for(account in accounts.drop(start)+accounts.take(start)) {
                         if(!archiveEnabled)return@withTimeoutOrNull ArchiveWork.DONE
                         if(android.os.SystemClock.elapsedRealtime()>=deadline)return@withTimeoutOrNull ArchiveWork.MORE
                         if(!ArchiveNetwork.allowed(context))return@withTimeoutOrNull ArchiveWork.RETRY
                         val id=account.id
+                        if(id in blockedAccounts)continue
                         val version=coordinator.data{coordinator.version(id)}
                         fun current()=archiveEnabled && id in archiveSelection() && coordinator.version(id)==version &&
                             state.value.accounts.any{it==account && it.enabled}
@@ -492,8 +498,17 @@ class MailRepository internal constructor(private val context: Context, private 
                             changed.isEmpty() && archiveErrors()[id]==null)continue
 
                         settings.edit().putString("archive-last-account",id).apply()
-                        var failure=""
-                        fun problem(e: Exception){failure=friendlyError(e);retry=true}
+                        var failure=if(blockedFolders.containsKey(id))archiveErrors()[id].orEmpty() else ""
+                        fun folderFailed(e: Exception) {
+                            if(e is ArchiveFolderFailure) {
+                                blockedFolders.getOrPut(id){mutableSetOf()}.add(e.path)
+                                failure="${e.path}: ${friendlyError(e.failure)}"
+                            }else {
+                                blockedAccounts.add(id)
+                                failure=friendlyError(e)
+                            }
+                            retry=true
+                        }
                         try {
                             gateway.archiveMailbox(account,vault.open(id,account.secret),choose={folders->
                                 coordinator.data {
@@ -501,7 +516,8 @@ class MailRepository internal constructor(private val context: Context, private 
                                     removeArchivedRows(db.archive.discover(id,folders,now))
                                     val turns=db.archive.turns(id)
                                     folders.filter{f->val coverage=old.folders[f.path]
-                                        coverage==null || !coverage.complete || f.path in changed || stale(coverage.checked)
+                                        f.path !in blockedFolders[id].orEmpty() &&
+                                            (coverage==null || !coverage.complete || f.path in changed || stale(coverage.checked))
                                     }.sortedBy{turns[it.path]?:0L}
                                 }
                             },visit={folder,remote->
@@ -519,19 +535,25 @@ class MailRepository internal constructor(private val context: Context, private 
                                             }
                                         }
                                     }
-                                    if(downloadArchiveBatch(folder,remote,deadline,::current))advanced=true
+                                    val folderDeadline=minOf(deadline,android.os.SystemClock.elapsedRealtime()+10_000)
+                                    var batches=0
+                                    while(batches<4 && android.os.SystemClock.elapsedRealtime()<folderDeadline &&
+                                        downloadArchiveBatch(folder,remote,deadline,::current)) {
+                                        advanced=true
+                                        batches++
+                                    }
                                     publishArchive()
                                 }
-                            },failed=::problem,canVisit={archiveEnabled && android.os.SystemClock.elapsedRealtime()<deadline})
-                        }catch(e: CancellationException){throw e}catch(e: Exception){problem(e)}
+                            },failed=::folderFailed,canVisit={archiveEnabled && android.os.SystemClock.elapsedRealtime()<deadline})
+                        }catch(e: CancellationException){throw e}catch(e: Exception){
+                            blockedAccounts.add(id);failure=friendlyError(e);retry=true
+                        }
                         coordinator.data{if(current())setArchiveError(id,failure)}
                         if(!db.archive.coverage(id).complete)more=true
                     }
                     publishArchive()
-                    if(!more || !advanced || retry)return@withTimeoutOrNull when {
-                        retry || more && !advanced -> ArchiveWork.RETRY
-                        else -> ArchiveWork.DONE
-                    }
+                    // Exhaust healthy work, even if another account or folder is waiting for retry.
+                    if(!more || !advanced)return@withTimeoutOrNull if(retry || more)ArchiveWork.RETRY else ArchiveWork.DONE
                 }while(android.os.SystemClock.elapsedRealtime()<deadline)
                 ArchiveWork.MORE
             } ?: ArchiveWork.MORE
@@ -566,7 +588,14 @@ class MailRepository internal constructor(private val context: Context, private 
     private suspend fun downloadArchiveBatch(folder: ServerFolder,remote: ArchiveMailbox,deadline: Long,current: ()->Boolean): Boolean {
         val candidates=db.archive.next(folder,remote.validity,32,System.currentTimeMillis())
         if(candidates.isEmpty())return false
-        val reused=coordinator.data{if(current())db.archive.reuseCached(folder,remote.validity,candidates) else return@data candidates.toSet()}
+        // Each adoption releases the data lock, so a migration of many large cached letters
+        // cannot monopolize the coordinator across the whole batch.
+        val reused=mutableSetOf<Long>()
+        for(uid in candidates) {
+            currentCoroutineContext().ensureActive()
+            if(!coordinator.data{current()})return false
+            coordinator.data{if(current())reused.addAll(db.archive.reuseCached(folder,remote.validity,listOf(uid)))}
+        }
         val missing=candidates.filterNot(reused::contains)
         if(missing.isEmpty())return true
         // One malformed envelope must not cause repeated failure of the entire batch.
@@ -618,6 +647,7 @@ class MailRepository internal constructor(private val context: Context, private 
         } ?: return@withContext emptyList()
         val archive=db.archive.coverage(account.id)
         val changed=changedArchiveFolders(account.id,archive)
+        if(!MailNotifications.access(context).connected)return@withContext emptyList()
         if(archive.complete && changed.isEmpty() && archiveFresh(account.id,archive))return@withContext emptyList()
         val oldest=System.currentTimeMillis()-FolderRules.DISCOVERY_MAX_AGE_MS
         val covered=archive.folders.filter{(path,folder)->path !in changed && folder.checked>=oldest}
