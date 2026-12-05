@@ -57,6 +57,7 @@ class ImapIdleDeviceTest {
 
 internal class LocalImapPeer(
     private val idle: Boolean = true,
+    port: Int = 0,
     private val onCommand: ((String, (String) -> Unit) -> Boolean)? = null
 ): Closeable {
     private val executor=Executors.newCachedThreadPool()
@@ -67,7 +68,8 @@ internal class LocalImapPeer(
     @Volatile private var closed=false
     val idleCommands=java.util.concurrent.atomic.AtomicInteger()
     val problem=java.util.concurrent.atomic.AtomicReference<Throwable?>()
-    val clientFactory: SSLSocketFactory
+    val tlsContext: SSLContext
+    val clientFactory: SSLSocketFactory get() = tlsContext.socketFactory
     val port get()=server.localPort
     init {
         val assets=InstrumentationRegistry.getInstrumentation().context.assets
@@ -78,9 +80,8 @@ internal class LocalImapPeer(
         val km=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply{init(keys,"test".toCharArray())}
         val trust=KeyStore.getInstance(KeyStore.getDefaultType()).apply{load(null,null);setCertificateEntry("localhost",certificate)}
         val tm=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply{init(trust)}
-        val ssl=SSLContext.getInstance("TLS").apply{init(km.keyManagers,tm.trustManagers,null)}
-        clientFactory=ssl.socketFactory
-        server=(ssl.serverSocketFactory.createServerSocket(0,10,InetAddress.getByName("127.0.0.1")) as SSLServerSocket)
+        tlsContext=SSLContext.getInstance("TLS").apply{init(km.keyManagers,tm.trustManagers,null)}
+        server=(tlsContext.serverSocketFactory.createServerSocket(port,10,InetAddress.getByName("127.0.0.1")) as SSLServerSocket)
         executor.submit{try{while(!closed){val s=server.accept();sockets+=s;executor.submit{serve(s)}}}catch(e: Exception){if(!closed)problem.set(e)}}
     }
     private fun write(writer: BufferedWriter,line: String)=synchronized(writer){writer.write(line+"\r\n");writer.flush()}

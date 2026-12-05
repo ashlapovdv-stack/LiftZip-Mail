@@ -17,7 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-  LIFTZIP_BASELINE_RUN: '47236404890'
+  LIFTZIP_BASELINE_RUN: '47465843688'
 
 jobs:
   build:
@@ -169,6 +169,7 @@ jobs:
             cat background-network-check.txt
             grep -Eq '^OK \(1 test\)' background-network-check.txt
             bash scripts/device-tests.sh
+            bash scripts/check-archive-reboot.sh
       - name: Save device test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -180,6 +181,7 @@ jobs:
             sent-quote-check.txt
             background-journal-check.txt
             background-network-check.txt
+            archive-reboot-*.txt
             device-timeout.txt
             ui-checks/
             app/build/reports/androidTests/
