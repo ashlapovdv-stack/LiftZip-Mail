@@ -1,6 +1,7 @@
 package ru.liftzip.mail
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -47,6 +48,11 @@ class ArchiveWorker(context: Context, params: WorkerParameters): CoroutineWorker
             override fun onCapabilitiesChanged(network: Network,caps: NetworkCapabilities)=verify()
             override fun onLost(network: Network)=verify()
         }
+        val settings=context.getSharedPreferences("mail-settings",Context.MODE_PRIVATE)
+        val preferenceListener=SharedPreferences.OnSharedPreferenceChangeListener { _,key ->
+            if(key==ArchiveNetwork.MOBILE && !ArchiveNetwork.allowed(context))operation.cancel(CancellationException("Загрузка по мобильной сети выключена"))
+        }
+        settings.registerOnSharedPreferenceChangeListener(preferenceListener)
         manager.registerDefaultNetworkCallback(networkCallback)
         try {
             if(!ArchiveNetwork.allowed(context)){operation.cancel();return@coroutineScope Result.retry()}
@@ -57,7 +63,7 @@ class ArchiveWorker(context: Context, params: WorkerParameters): CoroutineWorker
             }
         }catch(e: CancellationException){currentCoroutineContext().ensureActive();Result.retry()}
         catch(_: Exception){Result.retry()}
-        finally{manager.unregisterNetworkCallback(networkCallback)}
+        finally{manager.unregisterNetworkCallback(networkCallback);settings.unregisterOnSharedPreferenceChangeListener(preferenceListener)}
     }
 
     companion object {

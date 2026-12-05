@@ -32,6 +32,18 @@ internal object MailSearch {
         ((text[offset].code*65521 + text[offset+1].code)*65521 + text[offset+2].code) and 0xfffff
 
     internal fun tokens(text: String): String {
+        if(text.length>8192) {
+            val present=java.util.BitSet()
+            for(offset in 0..text.length-3)present.set(gram(text,offset))
+            return buildString {
+                var token=present.nextSetBit(0)
+                while(token>=0){
+                    if(isNotEmpty())append(' ')
+                    append('g').append(token.toString(36))
+                    token=present.nextSetBit(token+1)
+                }
+            }
+        }
         val grams=mutableSetOf<Int>()
         for(offset in 0..text.length-3)grams+=gram(text,offset)
         return grams.joinToString(" "){ "g"+it.toString(36) }

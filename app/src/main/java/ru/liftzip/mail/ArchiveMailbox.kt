@@ -23,14 +23,17 @@ internal class ArchiveMailbox(
             val responses=protocol.command("UID FETCH",args)
             val result=responses.last()
             protocol.handleResult(result)
+            var received=0
             for((index,response) in responses.withIndex()) {
                 if(response !is FetchResponse)continue
                 val uid=response.getItem(UID::class.java) ?: continue
-                val flags=response.getItem(FLAGS::class.java) ?: continue
+                val flags=requireNotNull(response.getItem(FLAGS::class.java)){"Сервер не вернул признаки письма."}
+                received++
                 if(!flags.contains(Flags.Flag.DELETED)) rows.add(ArchiveUid(uid.uid,!flags.contains(Flags.Flag.SEEN),flags.contains(Flags.Flag.FLAGGED)))
                 responses[index]=null
             }
             protocol.notifyResponseHandlers(responses)
+            check(received>0 || folder.messageCount==0){"Сервер не вернул список писем."}
             null
         }
         rows

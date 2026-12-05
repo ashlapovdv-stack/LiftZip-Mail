@@ -434,6 +434,7 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
             }
             for (target in folders) {
                 currentCoroutineContext().ensureActive()
+                if(archived[target.path]?.complete==true)continue
                 if (query.scope == MailFolder.UNREAD && target.role in setOf(FolderRole.DRAFTS, FolderRole.SENT, FolderRole.TRASH, FolderRole.JUNK)) continue
                 if (query.scope == MailFolder.STARRED && target.role in setOf(FolderRole.DRAFTS, FolderRole.TRASH)) continue
                 val page = try {

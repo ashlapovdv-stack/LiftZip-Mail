@@ -35,6 +35,29 @@ class MailStoreDeviceTest {
     }
     private fun account()=MailAccount(id="a",name="Test",email="a@example.com",provider=Provider.CUSTOM,imapHost="imap.example.com",smtpHost="smtp.example.com",enabled=false)
     private fun message(account: String="a")=MailItem("m",account,sender="S",senderEmail="s@example.com",recipients="r@example.com",subject="Test",body="Keep this complete body",date=1,localFolder="drafts")
+    @Test fun completeArchiveFindsAndOpensAnOldSentLetterWithoutAConnection(): Unit = runBlocking {
+        val c=context()
+        val owner=account().copy(enabled=true)
+        val folder=ServerFolder("a","Sent","Sent",FolderRole.SENT)
+        val saved=message().copy(id=FolderRules.id("a","Sent",7,18),uid=18,validity=7,remoteFolder="Sent",
+            localFolder="remote-sent",body="Согласовали поставку. ".repeat(45)+"номер СЧ-5198")
+        LocalStore(c).use { db ->
+            db.putAccount(owner)
+            db.archive.discover("a",listOf(folder),1)
+            db.archive.inventory(folder,7,listOf(ArchiveUid(18,false,false)),2)
+            db.archive.save(saved)
+        }
+        val repo=MailRepository(c)
+        repo.load()
+        val query=MailboxQuery("СЧ-5198",owner.id)
+        assertTrue(repo.archiveComplete(owner.id))
+        assertEquals(setOf(saved.id),repo.localSearch(query).ids)
+        assertEquals(setOf(saved.id),repo.localSearch(query).ids)
+        assertEquals(1,repo.snapshot.value.messages.count{it.id==saved.id})
+        assertEquals(saved.body,repo.cachedMessage(saved.id)?.body)
+        assertTrue(repo.searchServer(query,repo.snapshot.value.accounts.single()){_,_->fail("Unexpected server search")}.isEmpty())
+    }
+
     @Test fun offlineArchiveResumesNewestFirstAndTracksMailboxChanges() {
         val c=context()
         val f=ServerFolder("a","Sent","Sent",FolderRole.SENT)

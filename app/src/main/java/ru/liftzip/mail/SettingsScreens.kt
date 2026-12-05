@@ -8,6 +8,8 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -197,14 +199,14 @@ import java.util.Locale
     var clear by remember{mutableStateOf(false)}
     LaunchedEffect(Unit){onInspect()}
     fun mb(bytes: Long)=String.format(Locale.forLanguageTag("ru"),"%.1f МБ",bytes/1048576.0)
-    if(clear)AlertDialog(onDismissRequest={clear=false},title={Text("Очистить кэш?")},text={Text("Тексты серверных писем и файлы для просмотра будут загружены заново при открытии. Черновики, Исходящие и сохранённые вами файлы останутся. Недавние и непрочитанные письма могут снова загрузиться в фоне.")},confirmButton={TextButton(onClick={clear=false;onClear()}){Text("Очистить")}},dismissButton={TextButton(onClick={clear=false}){Text("Отмена")}})
+    if(clear)AlertDialog(onDismissRequest={clear=false},title={Text("Очистить кэш?")},text={Text("Файлы для просмотра и кэш открытых писем будут удалены. Архив для поиска, черновики, Исходящие и сохранённые вами файлы останутся. Недавние и непрочитанные письма могут снова загрузиться в фоне.")},confirmButton={TextButton(onClick={clear=false;onClear()}){Text("Очистить")}},dismissButton={TextButton(onClick={clear=false}){Text("Отмена")}})
     SettingsPage("Хранение",onBack) {
         Text("Почта для поиска",style=MaterialTheme.typography.titleLarge)
         Text("Тексты писем сохраняются на телефоне. Вложения загружаются при открытии.",style=MaterialTheme.typography.bodyMedium)
         ListItem(headlineContent={Text("Загружать историю по мобильной сети")},
             supportingContent={Text(if(s.archive.mobile)"Разрешены Wi-Fi и мобильная сеть" else "Только по Wi-Fi")},
-            trailingContent={Switch(checked=s.archive.mobile,onCheckedChange=onMobileArchive)},
-            modifier=Modifier.fillMaxWidth())
+            trailingContent={Switch(checked=s.archive.mobile,onCheckedChange=null)},
+            modifier=Modifier.fillMaxWidth().toggleable(value=s.archive.mobile,role=Role.Switch,onValueChange=onMobileArchive))
         s.accounts.filter{it.enabled}.forEach{account->
             val progress=s.archive.accounts[account.id]
             val label=when{

@@ -346,6 +346,7 @@ class MailRepository(private val context: Context) {
         val result=withTimeoutOrNull(145_000) {
             do {
                 var remaining=false
+                var advanced=false
                 val accounts=state.value.accounts.filter{it.enabled}
                 val last=settings.getString("archive-last-account",null)
                 val start=(accounts.indexOfFirst{it.id==last}+1).takeIf{it<accounts.size}?:0
@@ -379,10 +380,31 @@ class MailRepository(private val context: Context) {
                             val active=coordinator.data{if(current()){db.archive.served(f,System.currentTimeMillis());true}else false}
                             if(active && android.os.SystemClock.elapsedRealtime()<deadline) {
                                 if(cf==null || cf.validity!=remote.validity || f.path in changed || now-cf.checked>=FolderRules.DISCOVERY_MAX_AGE_MS){
+                                    val previousFlags=coordinator.data{flagVersions.toMap()}
                                     val flags=remote.inventory()
-                                    coordinator.data{if(current())removeFromSnapshot(db.archive.inventory(f,remote.validity,flags,System.currentTimeMillis()))}
+                                    advanced=true
+                                    coordinator.data { if(current()) {
+                                        removeFromSnapshot(db.archive.inventory(f,remote.validity,flags,System.currentTimeMillis()))
+                                        val byUid=flags.associateBy{it.uid}
+                                        val pending=ActionRules.protectedIds(db.actions())
+                                        val updates=state.value.messages.mapNotNull{m->
+                                            if(m.accountId!=id || m.remoteFolder!=f.path || m.validity!=remote.validity || m.pendingDelete)return@mapNotNull null
+                                            val remoteFlags=byUid[m.uid]?:return@mapNotNull null
+                                            if(m.id in pending || flagVersions[m.id]!=previousFlags[m.id]) {
+                                                db.archive.localFlags(m)
+                                                null
+                                            }else if(m.unread!=remoteFlags.unread || m.starred!=remoteFlags.starred)
+                                                m.copy(unread=remoteFlags.unread,starred=remoteFlags.starred)
+                                            else null
+                                        }.associateBy{it.id}
+                                        if(updates.isNotEmpty()){
+                                            db.putMessages(updates.values.toList())
+                                            refresh(messages=state.value.messages.map{updates[it.id] ?: it})
+                                        }
+                                    } }
                                 }
                                 val candidates=db.archive.next(f,remote.validity,16,System.currentTimeMillis())
+                                if(candidates.isNotEmpty())advanced=true
                                 val uids=candidates.filterNot{uid->
                                     coordinator.data{
                                         if(!current())return@data true
@@ -404,7 +426,7 @@ class MailRepository(private val context: Context) {
                                         try {
                                             if(message==null){
                                                 // A UID can disappear between the inventory and FETCH.
-                                                coordinator.data{if(current())db.archive.gone(key)}
+                                                coordinator.data{if(current())removeFromSnapshot(db.archive.gone(key))}
                                             }else{
                                                 val item=remote.read(uid,message){owner.ensureActive()}
                                                 coordinator.data{if(current())db.archive.save(item)}
@@ -423,7 +445,7 @@ class MailRepository(private val context: Context) {
                 }
                 publishArchive(issue)
                 if(!remaining)return@withTimeoutOrNull if(failed)ArchiveWork.RETRY else ArchiveWork.DONE
-                if(failed)return@withTimeoutOrNull ArchiveWork.RETRY
+                if(failed || !advanced)return@withTimeoutOrNull ArchiveWork.RETRY
             }while(android.os.SystemClock.elapsedRealtime()<deadline)
             ArchiveWork.MORE
         }
@@ -445,9 +467,11 @@ class MailRepository(private val context: Context) {
             coordinator.version(account.id) to state.value.messages.filter { it.accountId == account.id }
         } ?: return@withContext emptyList()
         val archive=db.archive.coverage(account.id)
-        if(archive.complete && changedArchiveFolders(account.id,archive).isEmpty())return@withContext emptyList()
+        val changed=changedArchiveFolders(account.id,archive)
+        if(archive.complete && changed.isEmpty())return@withContext emptyList()
+        val covered=archive.folders.mapValues{(path,folder)->if(path in changed)folder.copy(checked=0) else folder}
         val existing = captured.second.mapTo(hashSetOf()) { it.id }
-        gateway.searchMailbox(account, vault.open(account.id, account.secret), query, captured.second,archive.folders) { page ->
+        gateway.searchMailbox(account, vault.open(account.id, account.secret), query, captured.second,covered) { page ->
             currentCoroutineContext().ensureActive()
             val ids = coordinator.data {
                 if (coordinator.version(account.id) != captured.first || state.value.accounts.none { it == account && it.enabled }) {

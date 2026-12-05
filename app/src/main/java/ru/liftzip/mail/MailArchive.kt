@@ -22,7 +22,7 @@ internal class MailArchive(private val store: LocalStore) {
         fun create(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE archive_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, listed INTEGER NOT NULL)")
             db.execSQL("""CREATE TABLE archive_folders(account_id TEXT NOT NULL REFERENCES archive_accounts(account_id) ON DELETE CASCADE,
-                path TEXT NOT NULL, validity INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0, served INTEGER NOT NULL DEFAULT 0,
+                path TEXT NOT NULL, role TEXT NOT NULL, validity INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0, served INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY(account_id,path))""")
             db.execSQL("""CREATE TABLE archive_entries(docid INTEGER PRIMARY KEY, account_id TEXT NOT NULL, path TEXT NOT NULL,
                 uid INTEGER NOT NULL, message_id TEXT NOT NULL UNIQUE, unread INTEGER NOT NULL, starred INTEGER NOT NULL,
@@ -65,7 +65,10 @@ internal class MailArchive(private val store: LocalStore) {
             removed+=storedIds(db,"e.account_id=? AND e.path=?",args)
             db.delete("archive_folders","account_id=? AND path=?",args)
         }
-        for(path in paths) db.execSQL("INSERT OR IGNORE INTO archive_folders(account_id,path) VALUES(?,?)",arrayOf(account,path))
+        for(folder in folders) {
+            db.execSQL("INSERT OR IGNORE INTO archive_folders(account_id,path,role) VALUES(?,?,?)",arrayOf(account,folder.path,folder.role.name))
+            db.execSQL("UPDATE archive_folders SET role=? WHERE account_id=? AND path=? AND role!=?",arrayOf(folder.role.name,account,folder.path,folder.role.name))
+        }
         removed
     }
 
@@ -117,7 +120,19 @@ internal class MailArchive(private val store: LocalStore) {
         buildMap { while(c.moveToNext())put(c.getString(0),c.getLong(1)) }
     }
 
-    fun gone(id: String){store.writableDatabase.delete("archive_entries","message_id=?",arrayOf(id))}
+    fun gone(id: String): Set<String> = write { db ->
+        val removed=storedIds(db,"e.message_id=?",arrayOf(id))
+        db.delete("archive_entries","message_id=?",arrayOf(id))
+        removed
+    }
+
+    fun localFlags(item: MailItem) {
+        val id=FolderRules.id(item.accountId,item.remoteFolder,item.validity,item.uid)
+        val unread=if(item.unread)1 else 0
+        val starred=if(item.starred)1 else 0
+        store.writableDatabase.execSQL("UPDATE archive_entries SET unread=?,starred=? WHERE message_id=? AND (unread!=? OR starred!=?)",
+            arrayOf(unread,starred,id,unread,starred))
+    }
 
     fun defer(id: String, until: Long) {
         store.writableDatabase.execSQL("UPDATE archive_entries SET retry_at=? WHERE message_id=? AND header IS NULL",arrayOf(until,id))
@@ -160,27 +175,31 @@ internal class MailArchive(private val store: LocalStore) {
         val terms=MailContent.searchTerms(query.text)
         if(accounts.isEmpty() || terms.isEmpty())return emptyList()
         val grams=MailSearch.queryGrams(terms)
+        val exact=terms.take(32)
+        val extra=terms.drop(32)
         val args=mutableListOf<String>()
         val where=buildList {
             add("e.account_id IN ("+accounts.joinToString(","){"?"}+")"); args.addAll(accounts)
             if(grams.isNotEmpty()){add("archive_text MATCH ?");args.add(grams)}
-            // Bind all terms, using groups to keep the depth below SQLite's expression limit.
-            terms.chunked(32).forEach { group ->
-                add(group.joinToString(" AND ","(",")"){"instr(t.searchable,?)>0"}); args.addAll(group)
-            }
+            add(exact.joinToString(" AND "){"instr(t.searchable,?)>0"});args.addAll(exact)
             when(query.scope) {
-                MailFolder.UNREAD -> add("e.unread=1")
-                MailFolder.STARRED -> add("e.starred=1")
+                MailFolder.UNREAD -> add("e.unread=1 AND f.role NOT IN ('DRAFTS','SENT','TRASH','JUNK')")
+                MailFolder.STARRED -> add("e.starred=1 AND f.role NOT IN ('DRAFTS','TRASH')")
                 else -> Unit
             }
         }.joinToString(" AND ")
-        val sql="""SELECT e.header,e.unread,e.starred FROM archive_text t JOIN archive_entries e ON e.docid=t.docid
-            WHERE $where ORDER BY e.date DESC,e.docid DESC"""
+        val sql="""SELECT e.header,e.unread,e.starred,f.role,e.docid FROM archive_text t JOIN archive_entries e ON e.docid=t.docid
+            JOIN archive_folders f ON f.account_id=e.account_id AND f.path=e.path
+            WHERE $where ORDER BY e.date DESC,e.docid DESC"""+if(extra.isEmpty())" LIMIT ?" else ""
+        if(extra.isEmpty())args.add((query.limit.toLong()+1).toString())
         return store.readableDatabase.rawQuery(sql,args.toTypedArray()).use { c -> buildList {
             while(size<=query.limit && c.moveToNext()){
                 check()
-                val item=store.decodeMessage(JSONObject(c.getString(0))).copy(unread=c.getInt(1)!=0,starred=c.getInt(2)!=0)
-                if(query.scope.includesStatus(item))add(item)
+                if(extra.isNotEmpty() && !extra.all { term ->
+                    store.readableDatabase.rawQuery("SELECT instr(searchable,?)>0 FROM archive_text WHERE docid=?",arrayOf(term,c.getLong(4).toString())).use { it.moveToFirst() && it.getInt(0)!=0 }
+                })continue
+                val item=store.decodeMessage(JSONObject(c.getString(0))).copy(unread=c.getInt(1)!=0,starred=c.getInt(2)!=0,localFolder=FolderRules.local(FolderRole.valueOf(c.getString(3))))
+                add(item)
             }
         } }
     }
