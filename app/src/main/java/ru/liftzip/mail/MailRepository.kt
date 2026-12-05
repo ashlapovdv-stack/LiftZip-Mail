@@ -439,7 +439,7 @@ class MailRepository(private val context: Context) {
                                 }
                             }
                             publishArchive(issue)
-                        },failed=::problem)
+                        },failed=::problem,canVisit={android.os.SystemClock.elapsedRealtime()<deadline})
                         if(!db.archive.coverage(id).complete && currentCoroutineContext().isActive)remaining=true
                     }catch(e: CancellationException){throw e}catch(e: Exception){problem(e)}
                 }

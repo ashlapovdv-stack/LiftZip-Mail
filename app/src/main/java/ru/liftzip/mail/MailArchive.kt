@@ -29,6 +29,7 @@ internal class MailArchive(private val store: LocalStore) {
                 header TEXT, date INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(account_id,path,uid), FOREIGN KEY(account_id,path) REFERENCES archive_folders(account_id,path) ON DELETE CASCADE)""")
             db.execSQL("CREATE INDEX archive_pending ON archive_entries(account_id,path,uid DESC) WHERE header IS NULL")
+            db.execSQL("CREATE INDEX archive_recent ON archive_entries(account_id,date DESC,docid DESC) WHERE header IS NOT NULL")
             db.execSQL("CREATE VIRTUAL TABLE archive_text USING fts4(grams,searchable,body,notindexed=searchable,notindexed=body,matchinfo=fts3)")
             db.execSQL("""CREATE TRIGGER archive_delete AFTER DELETE ON archive_entries BEGIN
                 DELETE FROM archive_text WHERE docid=old.docid;
@@ -180,6 +181,7 @@ internal class MailArchive(private val store: LocalStore) {
         val args=mutableListOf<String>()
         val where=buildList {
             add("e.account_id IN ("+accounts.joinToString(","){"?"}+")"); args.addAll(accounts)
+            add("e.header IS NOT NULL")
             if(grams.isNotEmpty()){add("archive_text MATCH ?");args.add(grams)}
             add(exact.joinToString(" AND "){"instr(t.searchable,?)>0"});args.addAll(exact)
             when(query.scope) {
@@ -188,7 +190,10 @@ internal class MailArchive(private val store: LocalStore) {
                 else -> Unit
             }
         }.joinToString(" AND ")
-        val sql="""SELECT e.header,e.unread,e.starred,f.role,e.docid FROM archive_text t JOIN archive_entries e ON e.docid=t.docid
+        // With MATCH, start with the FTS candidates. Otherwise SQLite may run a separate
+        // MATCH for every mail in the account. Short terms can scan newest headers first.
+        val entryJoin=if(grams.isEmpty())"JOIN" else "CROSS JOIN"
+        val sql="""SELECT e.header,e.unread,e.starred,f.role,e.docid FROM archive_text t $entryJoin archive_entries e ON e.docid=t.docid
             JOIN archive_folders f ON f.account_id=e.account_id AND f.path=e.path
             WHERE $where ORDER BY e.date DESC,e.docid DESC"""+if(extra.isEmpty())" LIMIT ?" else ""
         if(extra.isEmpty())args.add((query.limit.toLong()+1).toString())

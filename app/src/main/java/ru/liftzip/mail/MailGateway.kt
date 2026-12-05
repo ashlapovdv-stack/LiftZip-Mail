@@ -390,7 +390,8 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
 
     internal suspend fun archiveMailbox(account: MailAccount, password: String,
         choose: suspend (List<ServerFolder>)->List<ServerFolder>,
-        visit: suspend (ServerFolder,ArchiveMailbox)->Unit, failed: (Exception)->Unit) = withContext(Dispatchers.IO) {
+        visit: suspend (ServerFolder,ArchiveMailbox)->Unit, failed: (Exception)->Unit,
+        canVisit: ()->Boolean = { true }) = withContext(Dispatchers.IO) {
         val reader=IdleConnection(sslSocketFactory ?: javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory)
         val connection=session(account,watchFactory=reader.factory).getStore(if(account.imapStartTls)"imap" else "imaps")
         try {
@@ -400,6 +401,7 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
             }
             for(target in choose(folders)) {
                 currentCoroutineContext().ensureActive()
+                if(!canVisit())break
                 try {
                     val folder=reader.call{(connection.getFolder(target.path) as IMAPFolder).also{it.open(Folder.READ_ONLY)}}
                     try {
