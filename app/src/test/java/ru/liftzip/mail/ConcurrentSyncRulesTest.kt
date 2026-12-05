@@ -47,15 +47,6 @@ class ConcurrentSyncRulesTest {
     @Test fun anEmptyRemoteMailboxClearsItsLocalIncomingWindow() {
         assertTrue(SyncRules.checkedPage(listOf(mail("old")),listOf(mail("old")),InboxPage(emptyList(),InboxHistory(0,false),1),emptySet()).isEmpty())
     }
-    @Test fun aHistoryPageAddsItsBatchWithoutDroppingTheCurrentWindow() {
-        val current=listOf(mail("latest",100))
-        val result=SyncRules.historyPage(current,InboxPage(listOf(mail("older",90)),InboxHistory(100,true)),emptySet())
-        assertEquals(setOf("latest","older"),result.map{it.id}.toSet())
-    }
-    @Test fun reachingTheBeginningDoesNotClearHistoryWhenThereIsNoNextBatch() {
-        val current=listOf(mail("a"))
-        assertEquals(current,SyncRules.historyPage(current,InboxPage(emptyList(),InboxHistory(1,false),1),emptySet()))
-    }
     @Test fun aFreshUnreadResultCannotUndoAConcurrentRead() {
         val old=mail("a");val now=old.copy(unread=false)
         assertFalse(SyncRules.unreadPage(listOf(old),listOf(now),UnreadPage(1,listOf(old),1),setOf("a")).single().unread)
@@ -74,20 +65,14 @@ class ConcurrentSyncRulesTest {
         val result=SyncRules.contentBatch(listOf(mail("gone"),mail("kept")),ContentBatch(emptyList(),setOf("gone")))
         assertEquals(listOf("kept"),result.map{it.id})
     }
-    @Test fun historyIsIncompleteUntilBodiesOfItsKnownHeadersAreSaved() {
-        assertTrue(SyncRules.needsHistory("a",listOf(mail("a").copy(contentCached=false)),InboxHistory(1,false)))
-        assertFalse(SyncRules.needsHistory("a",listOf(mail("a")),InboxHistory(1,false)))
-        assertTrue(SyncRules.needsHistory("a",listOf(mail("a")),InboxHistory(2,true)))
-    }
     @Test fun pausedAccountsDisappearFromCombinedFoldersButTheirCachedViewRemains() {
         val messages=listOf(mail("a",accountId="a"),mail("b",accountId="b"))
         val accounts=listOf(account("a"),account("b",false))
         assertEquals(listOf("a"),SyncRules.activeMessages(messages,accounts,null).map{it.id})
         assertEquals(listOf("b"),SyncRules.activeMessages(messages,accounts,"b").map{it.id})
     }
-    @Test fun pausedAccountsAreSkippedByHistoryAndDefaultSenderSelection() {
+    @Test fun pausedAccountsAreSkippedByDefaultSenderSelection() {
         val accounts=listOf(account("a",false),account("b"))
-        assertEquals("b",SyncRules.nextHistoryAccount(HistoryDownload("job",listOf("a","b"),"running"),accounts,emptyMap(),emptySet()))
         assertEquals("b",SenderRules.forNewMessage(accounts,"a","a"))
         assertNull(SenderRules.forNewMessage(listOf(account("a",false)),"a","a"))
     }

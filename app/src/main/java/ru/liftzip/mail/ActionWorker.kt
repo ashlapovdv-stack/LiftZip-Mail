@@ -42,7 +42,7 @@ class FolderWorker(context: Context,params: WorkerParameters): CoroutineWorker(c
             val started=android.os.SystemClock.elapsedRealtime()
             var more=true
             while(more && android.os.SystemClock.elapsedRealtime()-started<120_000)more=repo.folderStep()
-            if(discoveryFailed || !more && repo.pendingFolderHistory())return Result.retry()
+            if(discoveryFailed)return Result.retry()
             if(more)enqueue(applicationContext)
             Result.success()
         }catch(e: CancellationException){throw e}catch(_: Exception){Result.retry()}

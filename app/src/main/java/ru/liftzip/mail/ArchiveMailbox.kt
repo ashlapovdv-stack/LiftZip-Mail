@@ -18,33 +18,39 @@ internal class ArchiveMailbox(
 ) {
     suspend fun inventory(): List<ArchiveUid> = reader.call {
         val rows=ArrayList<ArchiveUid>()
+        val received=HashSet<Long>()
         folder.doCommand { protocol ->
             val args=Argument().writeAtom("1:*").writeArgument(Argument().writeAtom("UID").writeAtom("FLAGS"))
             val responses=protocol.command("UID FETCH",args)
             val result=responses.last()
             protocol.handleResult(result)
-            var received=0
             for((index,response) in responses.withIndex()) {
                 if(response !is FetchResponse)continue
                 val uid=response.getItem(UID::class.java) ?: continue
                 val flags=requireNotNull(response.getItem(FLAGS::class.java)){"Сервер не вернул признаки письма."}
-                received++
+                check(received.add(uid.uid)){"Список UID папки изменился во время загрузки."}
                 if(!flags.contains(Flags.Flag.DELETED)) rows.add(ArchiveUid(uid.uid,!flags.contains(Flags.Flag.SEEN),flags.contains(Flags.Flag.FLAGGED)))
                 responses[index]=null
             }
             protocol.notifyResponseHandlers(responses)
-            check(received>0 || folder.messageCount==0){"Сервер не вернул список писем."}
             null
         }
+        check(received.size==folder.messageCount){"Сервер вернул неполный список писем папки."}
         rows
     }
 
     suspend fun headers(uids: List<Long>): Map<Long,Message> = reader.call {
         if(uids.isEmpty())return@call emptyMap()
         val messages=folder.getMessagesByUID(uids.toLongArray()).filterNotNull().toTypedArray()
-        if(messages.isNotEmpty())folder.fetch(messages,FetchProfile().apply {
-            add(UIDFolder.FetchProfileItem.UID); add(FetchProfile.Item.ENVELOPE)
-            add(FetchProfile.Item.FLAGS); add(FetchProfile.Item.CONTENT_INFO)
+        if(messages.isNotEmpty())folder.fetch(messages, FetchProfile().apply {
+            add(UIDFolder.FetchProfileItem.UID)
+            add(FetchProfile.Item.ENVELOPE)
+            add(FetchProfile.Item.FLAGS)
+            add(FetchProfile.Item.CONTENT_INFO)
+            add("In-Reply-To")
+            add("References")
+            add("Reply-To")
+            add("Message-ID")
         })
         messages.filterNot { it.isExpunged }.associateBy { folder.getUID(it) }
     }
@@ -53,8 +59,9 @@ internal class ArchiveMailbox(
         check()
         (message as? IMAPMessage)?.setPeek(true)
         val item=envelope(message,uid)
-        val mail=MimeReader(checkCancelled=check,archiveText=true).read(message)
-        item.copy(body=mail.text,attachments=mail.attachments,headers=ReplyHeaders.read(message),
+        val budget=MailReadBudget(checkCancelled=check)
+        val mail=MimeReader(checkCancelled=budget::check,archiveText=true).read(message)
+        item.copy(body=mail.text,htmlBody=mail.html,contentVersion=MailContent.FORMAT_VERSION,attachments=mail.attachments,headers=ReplyHeaders.read(message),
             bcc=HeaderText.addresses(message.getRecipients(Message.RecipientType.BCC)),searchOnly=true)
     }
 }

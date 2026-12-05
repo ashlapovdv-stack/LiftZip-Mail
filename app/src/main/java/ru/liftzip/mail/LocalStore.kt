@@ -12,7 +12,7 @@ internal data class LocalInboxCursor(val date: Long,val id: String)
 internal data class LocalInboxPage(val items: List<MailItem>,val next: LocalInboxCursor?)
 internal fun MailItem.inboxCursor()=LocalInboxCursor(date,id)
 
-class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", null, 5) {
+class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", null, 6) {
     init { setWriteAheadLoggingEnabled(true) }
     internal val archive=MailArchive(this)
     private val searchBackfillLock=Any()
@@ -24,6 +24,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", nul
         createPagingIndexes(db)
         MailSearch.create(db)
         MailArchive.create(db)
+        upgradeHistory(db)
     }
     private fun createSyncTables(db: SQLiteDatabase) {
         val hasPreview=db.rawQuery("PRAGMA table_info(messages)",null).use{c->var found=false;while(c.moveToNext())if(c.getString(c.getColumnIndexOrThrow("name"))=="preview")found=true;found}
@@ -69,6 +70,33 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", nul
             MailSearch.create(db)
         }
         if(oldVersion<5 && newVersion>=5)MailArchive.create(db)
+        if(oldVersion<6 && newVersion>=6)upgradeHistory(db)
+    }
+
+    private fun upgradeHistory(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE messages ADD COLUMN archive_key TEXT")
+        db.execSQL("ALTER TABLE messages ADD COLUMN archive_path TEXT")
+        // Sent copies can retain their original local draft id. Preserve that id for pending
+        // actions and resolve the canonical server identity through a separate indexed column.
+        db.compileStatement("UPDATE messages SET archive_key=?,archive_path=? WHERE id=?").use { update ->
+            db.rawQuery("""SELECT id,COALESCE(preview,data) FROM messages
+                WHERE folder IN ('inbox','unread-cache') OR folder LIKE 'remote-%' ORDER BY id""",null).use { c ->
+                while(c.moveToNext()) {
+                    val row=JSONObject(c.getString(1))
+                    val uid=row.getLong("uid")
+                    val validity=row.getLong("validity")
+                    if(uid<=0 || validity<=0)continue
+                    val path=row.getString("remoteFolder")
+                    update.bindString(1,FolderRules.id(row.getString("account"),path,validity,uid))
+                    update.bindString(2,path)
+                    update.bindString(3,c.getString(0))
+                    update.executeUpdateDelete()
+                }
+            }
+        }
+        db.execSQL("CREATE INDEX message_archive_key ON messages(archive_key) WHERE archive_key IS NOT NULL")
+        db.execSQL("CREATE INDEX message_archive_folder ON messages(account_id,archive_path) WHERE archive_path IS NOT NULL")
+        MailArchive.upgradeHistory(db)
     }
     private fun draftSource(row: JSONObject)=row.optString("sourceDraftId").takeIf{it.isNotBlank() && it!="null"}
 
@@ -109,7 +137,18 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", nul
         val db=writableDatabase;db.beginTransaction()
         try {
             if(db.delete("mail_actions","id=? AND revision=?",arrayOf(action.id,action.revision.toString()))!=1)return false
-            items.forEach{putMessage(db,it)};remove.forEach{db.delete("messages","id=?",arrayOf(it))};enqueue.forEach{putAction(db,it)}
+            items.forEach{putMessage(db,it)}
+            for(id in remove) {
+                // Acknowledged removals must also disappear from offline results. Keep retries
+                // and optimistic actions separate: neither of those confirms a server deletion.
+                db.execSQL("""DELETE FROM archive_entries WHERE message_id=COALESCE(
+                    (SELECT archive_key FROM messages WHERE id=?),?)""",arrayOf(id,id))
+                db.delete("messages","id=?",arrayOf(id))
+            }
+            if(remove.isNotEmpty() && ActionRules.folderMove(action.kind)) {
+                db.execSQL("UPDATE archive_folders SET checked=0 WHERE account_id=?",arrayOf(action.accountId))
+            }
+            enqueue.forEach{putAction(db,it)}
             db.setTransactionSuccessful();return true
         }finally{db.endTransaction()}
     }
@@ -165,7 +204,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", nul
         val placeholders=accountIds.joinToString(","){"?"}
         val cursorClause=if(after==null)"" else " AND m.message_date<=? AND (m.message_date<? OR m.id<?)"
         val args=accountIds.toList()+listOfNotNull(after?.date?.toString(),after?.date?.toString(),after?.id)+limit.toString()
-        return readableDatabase.rawQuery("""
+        val regular=readableDatabase.rawQuery("""
             SELECT COALESCE(m.preview,m.data) FROM messages m
             WHERE m.folder='inbox' AND m.account_id IN ($placeholders)$cursorClause
             AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.folder='drafts' AND d.source_draft_id=m.id)
@@ -173,9 +212,29 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", nul
         """.trimIndent(),args.toTypedArray()).use{cursor->
             buildList{while(cursor.moveToNext())add(decodeMessage(JSONObject(cursor.getString(0)),preview=true))}
         }
+        return (regular+archiveInboxRows(accountIds,after,limit))
+            .sortedWith(compareByDescending<MailItem>{it.date}.thenByDescending{it.id}).take(limit)
     }
-    @Synchronized fun message(id: String): MailItem?=readableDatabase.rawQuery("SELECT data FROM messages WHERE id = ?",arrayOf(id)).use{c->
-        if(c.moveToFirst())decodeMessage(JSONObject(c.getString(0)))else null
+    @Synchronized fun message(id: String): MailItem?=storedMessage(id) ?: archive.header(id)
+
+    @Synchronized internal fun storedMessage(id: String): MailItem? {
+        // Full JSON can exceed CursorWindow (especially escaped HTML and non-ASCII text).
+        // For ordinary rows read one bounded slice; continue only when the row is longer.
+        val size=64*1024
+        var offset=1
+        val data=buildString {
+            while(true) {
+                val part=readableDatabase.rawQuery("SELECT substr(data,?,?),length(substr(data,?,?)) FROM messages WHERE id=?",
+                    arrayOf(offset.toString(),size.toString(),offset.toString(),size.toString(),id)).use { c ->
+                    if(!c.moveToFirst())return null
+                    c.getString(0) to c.getInt(1)
+                }
+                append(part.first)
+                if(part.second<size)break
+                offset+=size
+            }
+        }
+        return decodeMessage(JSONObject(data))
     }
     // Keep legacy rows from moving to the index partway through a paged SQLite cursor.
     // Mail writes use their own transactions and can still commit under WAL.
@@ -207,6 +266,13 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", nul
             put("id",full.id)
             put("account_id",full.accountId)
             put("folder",full.localFolder)
+            if(FolderRules.remote(full)) {
+                put("archive_key",FolderRules.id(full.accountId,full.remoteFolder,full.validity,full.uid))
+                put("archive_path",full.remoteFolder)
+            }else {
+                putNull("archive_key")
+                putNull("archive_path")
+            }
             put("message_date",full.date)
             put("source_draft_id",full.sourceDraftId)
             put("data",row.toString())

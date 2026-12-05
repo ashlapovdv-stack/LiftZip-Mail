@@ -37,14 +37,6 @@ class MimeReader(private val checkCancelled: ()->Unit={},private val archiveText
         if(part.isMimeType("multipart/*")) {
             checkCancelled()
             val multi=part.content as Multipart
-            if(archiveText && part.isMimeType("multipart/alternative")) {
-                val parts=(0 until multi.count.coerceAtMost(100)).map { i-> i to multi.getBodyPart(i) }
-                for((i,choice) in parts.sortedBy{if(it.second.isMimeType("text/plain"))0 else 1}){
-                    val value=read(choice,if(path=="root")"$i" else "$path.$i",depth+1,expectedDraftId)
-                    if(value.text.isNotBlank())return value
-                }
-                return DecodedMail("",emptyList())
-            }
             val pieces=(0 until multi.count.coerceAtMost(100)).map { index->read(multi.getBodyPart(index),if(path=="root")"$index" else "$path.$index",depth+1,expectedDraftId) }
             if(part.isMimeType("multipart/alternative")) {
                 val preferred=(0 until multi.count.coerceAtMost(100)).indexOfFirst { multi.getBodyPart(it).isMimeType("text/plain") }
@@ -61,7 +53,9 @@ class MimeReader(private val checkCancelled: ()->Unit={},private val archiveText
                     val chars=CharArray(8192)
                     while(true){ checkCancelled(); val n=input.read(chars); if(n<0)break; append(chars,0,n) }
                 } }
-                return DecodedMail(if(part.isMimeType("text/html"))htmlToText(HtmlMail.cleanSource(raw)) else raw,emptyList())
+                if(!part.isMimeType("text/html"))return DecodedMail(raw,emptyList())
+                val html=HtmlMail.cleanSource(raw)
+                return DecodedMail(htmlToText(html),emptyList(),limitHtml(html))
             }
             val buffer=ByteArrayOutputStream()
             var truncated=false

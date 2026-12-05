@@ -7,7 +7,8 @@ class NotificationRulesTest {
     private fun mail(uid: Long,unread: Boolean=true,account: String="a")=MailItem("$account:1:$uid",account,uid,1,sender="Sender",senderEmail="sender@example.com",recipients="me@example.com",subject="Subject $uid",body="Text $uid",date=uid,unread=unread)
     @Test fun aMessageCachedByHistoryBeforeThePollStillCreatesAnArrival() {
         val old=mail(100);val fresh=mail(101)
-        val cached=SyncRules.historyPage(listOf(old),InboxPage(listOf(fresh),InboxHistory(2,false),1),emptySet())
+        val cached=SyncRules.checkedPage(listOf(old,fresh.copy(searchOnly=true)),listOf(old,fresh),
+            InboxPage(listOf(old,fresh),InboxHistory(2,false),1),emptySet())
         val result=NotificationRules.arrivals(ArrivalCursor(1,100,true),1,cached,true)
         assertEquals(setOf(fresh.id),result.arrived)
         assertEquals(101L,result.cursor.uid)

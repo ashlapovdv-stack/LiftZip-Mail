@@ -31,17 +31,55 @@ class MailScreensDeviceTest {
         rule.waitForIdle()
     }
     private fun screenshot(name: String)=saveDeviceScreenshot(rule,name)
-    @Test fun archiveMobileSwitchTogglesFromWiFiOnlyAndShowsProgress() {
+    @Test fun historyControlsUseSelectedAccountsAndKeepProgressWhilePaused() {
+        val second = account.copy(id="b", name="Личный", email="second@example.com")
+        var started = emptyList<String>()
+        var retries = 0
         rule.setContent {
-            var mobile by remember { mutableStateOf(false) }
-            MailTheme { StorageSettingsScreen(state().copy(archive=ArchiveStatus(mobile,mapOf("a" to ArchiveProgress(3,8,false)))),
-                onBack={},onInspect={},onLimit={},onClear={},onMobileArchive={mobile=it}) }
+            var archive by remember {
+                mutableStateOf(ArchiveStatus(accounts=mapOf(
+                    "a" to ArchiveProgress(3,8,false), "b" to ArchiveProgress(7,12,false)
+                )))
+            }
+            MailTheme {
+                HistoryScreen(state().copy(accounts=listOf(account,second),archive=archive), onBack={},
+                    onStart={ ids -> started=ids; archive=archive.copy(selected=ids.toSet(),enabled=true,paused=false) },
+                    onPause={archive=archive.copy(enabled=false,paused=true)},
+                    onRetry={retries++}, onMobile={archive=archive.copy(mobile=it)})
+            }
         }
         val toggle=rule.onNodeWithText("Загружать историю по мобильной сети")
-        toggle.assertIsOff().performClick().assertIsOn()
-        rule.onNodeWithText("Разрешены Wi-Fi и мобильная сеть").assertExists()
-        toggle.performClick().assertIsOff()
-        rule.onNodeWithText("Сохранено 3 из 8",substring=true).assertExists()
+        toggle.performScrollTo().assertIsOff().performClick().assertIsOn()
+        rule.onNodeWithText("10 из 20 писем · 50%").assertExists()
+        rule.onNodeWithTag("history-account:b").performScrollTo().assertIsOn().performClick().assertIsOff()
+        rule.onNodeWithText("Начать").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf("a"), started) }
+        rule.onNodeWithText("Приостановить").performScrollTo().performClick()
+        rule.onNodeWithText("Загрузка приостановлена").assertExists()
+        rule.onNodeWithTag("history-account:b").performScrollTo().assertIsOff().performClick()
+        rule.onNodeWithText("Продолжить").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf("a","b"),started); assertEquals(0,retries) }
+    }
+
+    @Test fun incompleteInventoryAndMessageFailureAreActionable() {
+        var retries=0
+        val archive=ArchiveStatus(enabled=true,selected=setOf("a"),
+            accounts=mapOf("a" to ArchiveProgress(4,4,false,failed=1,error="INBOX · UID 12: неверная кодировка",countKnown=false)))
+        rule.setContent { MailTheme { HistoryScreen(state().copy(archive=archive),onBack={},onStart={},onPause={},
+            onRetry={retries++},onMobile={}) } }
+        rule.onNodeWithText("INBOX · UID 12: неверная кодировка",substring=true).assertExists()
+        rule.onNodeWithText("100%",substring=true).assertDoesNotExist()
+        rule.onNodeWithText("Повторить попытку").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(1,retries) }
+    }
+
+    @Test fun storageSeparatesArchivePayloadAndCacheSize() {
+        val model=state().copy(archive=ArchiveStatus(accounts=mapOf("a" to ArchiveProgress(1,1,true,bytes=1048576))),
+            storage=StorageStatus(bodyBytes=2097152,attachmentBytes=1048576,checkedAt=1))
+        rule.setContent { MailTheme { StorageSettingsScreen(model,onBack={},onInspect={}) } }
+        rule.onNodeWithText("Содержимое архива: 1,0 МБ").assertExists()
+        rule.onNodeWithText("Кэш: 3,0 МБ").assertExists()
+        rule.onNodeWithText("Загружать историю по мобильной сети").assertDoesNotExist()
     }
 
     @Test fun sentPreviewAppearsAfterBackgroundContentAndSurvivesCacheTrimming() {

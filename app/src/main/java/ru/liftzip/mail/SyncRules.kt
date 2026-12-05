@@ -11,21 +11,10 @@ data class PollSettings(val foregroundMinutes: Int = 1, val backgroundMinutes: I
     }
 }
 
-data class HistoryDownload(
-    val id: String = "", val accountIds: List<String> = emptyList(),
-    val status: String = "idle", val error: String = "",
-    val issues: List<HistoryIssue> = emptyList(), val activityAt: Long = 0, val savedAt: Long = 0,
-    val phase: String = "", val currentAccountId: String = "", val currentUid: Long = 0
-) {
-    val active get() = status == "running" || status == "waiting"
-}
 data class SyncCheck(val time: Long = 0, val error: String = "",val durationMs: Long = 0)
 data class FlagChange(val updated: Set<String>, val errors: List<String>)
-data class HistoryStep(val more: Boolean = false, val failedAccount: String? = null, val retry: Boolean = false)
 
 object SyncRules {
-    fun needsHistory(accountId: String,messages: List<MailItem>,history: InboxHistory?)=
-        history?.hasOlder!=false || messages.any{it.accountId==accountId && it.localFolder=="inbox" && !it.contentCached}
     fun activeMessages(messages: List<MailItem>,accounts: List<MailAccount>,selected: String?): List<MailItem> {
         if(selected!=null)return FolderRules.display(messages).filter{it.accountId==selected}
         val ids=accounts.filter{it.enabled}.map{it.id}.toSet()
@@ -53,12 +42,6 @@ object SyncRules {
             !(it.id in knownSparse && firstUid != null && lastUid != null && it.uid in firstUid..lastUid)}
         return keep+page.messages.map{latestContent(it,byId[it.id],it.id in protected)}
     }
-    fun historyPage(current: List<MailItem>,page: InboxPage,protected: Set<String>): List<MailItem> {
-        if(page.history.total==0)return emptyList()
-        val ids=page.messages.map{it.id}.toSet()
-        val byId=current.associateBy{it.id}
-        return current.filter{it.validity==page.validity && it.id !in ids}+page.messages.map{latestContent(it,byId[it.id],it.id in protected)}
-    }
     fun unreadPage(captured: List<MailItem>,current: List<MailItem>,page: UnreadPage,protected: Set<String>): List<MailItem> {
         val ids=page.messages.map{it.id}.toSet()
         val known=captured.map{it.id}.toSet()
@@ -84,12 +67,6 @@ object SyncRules {
     fun pendingNotifications(previous: Set<String>, arrived: Set<String>, messages: List<MailItem>): Set<String> {
         val unread = messages.asSequence().filter { remoteInbox(it) && it.unread }.map { it.id }.toSet()
         return (previous + arrived).intersect(unread)
-    }
-
-    fun nextHistoryAccount(job: HistoryDownload, accounts: List<MailAccount>, history: Map<String, InboxHistory>, skipped: Set<String>): String? {
-        if (!job.active) return null
-        val available = accounts.filter{it.enabled}.map { it.id }.toSet()
-        return job.accountIds.firstOrNull { it in available && it !in skipped && history[it]?.hasOlder != false }
     }
 
     fun sameInbox(old: MailAccount, updated: MailAccount) =

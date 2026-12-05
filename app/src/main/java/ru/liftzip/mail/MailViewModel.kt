@@ -14,7 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 data class UiState(val loaded: Boolean=false,val accounts: List<MailAccount> = emptyList(),val messages: List<MailItem> = emptyList(),val history: Map<String,InboxHistory> = emptyMap(),val defaultAccountId: String?=null,
-    val poll: PollSettings=PollSettings(),val historyDownload: HistoryDownload=HistoryDownload(),val checks: Map<String,SyncCheck> = emptyMap(),val historyWork: HistoryWorkState=HistoryWorkState.UNKNOWN,
+    val poll: PollSettings=PollSettings(),val checks: Map<String,SyncCheck> = emptyMap(),
     val background: BackgroundCheck=BackgroundCheck(),val backgroundRuntime: BackgroundRuntime=BackgroundRuntime(),val notificationAccess: NotificationAccess=NotificationAccess(),val bodyCache: BodyCacheStatus=BodyCacheStatus(),
     val opened: MailItem?=null,val searchQuery: String="",val searchIds: Set<String> = emptySet(),val searching: Boolean=false,
     val searchAccountId: String? = null, val searchScope: MailFolder = MailFolder.INBOX, val serverSearchIds: Set<String> = emptySet(), val serverSearching: Boolean = false,
@@ -24,7 +24,7 @@ data class UiState(val loaded: Boolean=false,val accounts: List<MailAccount> = e
     val forwarding: Map<String,ForwardPlan> = emptyMap(),val attachmentBusy: Set<String> = emptySet(),val autoHidePanels: Boolean=true,val folders: List<ServerFolder> = emptyList(),val actions: List<MailAction> = emptyList(),val storage: StorageStatus=StorageStatus(),val fastMail: FastMailStatus=FastMailStatus(),val style: MailStyle=MailStyle.STANDARD,
     val openingError: Pair<String,String>?=null,val startupInbox: Boolean=false) {
     internal fun withSnapshot(snapshot: MailSnapshot)=copy(accounts=snapshot.accounts,messages=snapshot.messages,history=snapshot.history,defaultAccountId=snapshot.defaultAccountId,
-        poll=snapshot.poll,historyDownload=snapshot.historyDownload,checks=snapshot.checks,background=snapshot.background,bodyCache=snapshot.bodyCache,
+        poll=snapshot.poll,checks=snapshot.checks,background=snapshot.background,bodyCache=snapshot.bodyCache,
         autoHidePanels=snapshot.autoHidePanels,folders=snapshot.folders,actions=snapshot.actions,storage=snapshot.storage,style=snapshot.style)
 }
 
@@ -54,11 +54,6 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
                 val runtime=(periodic?.runtime?:BackgroundRuntime()).copy(testState=test?.state?.name?:"STOPPED")
                 mutable.update{it.copy(backgroundRuntime=runtime)}
             }
-        }
-        viewModelScope.launch {
-            combine(repo.snapshot.map{it.historyDownload.id}.distinctUntilChanged(),WorkManager.getInstance(app).getWorkInfosForUniqueWorkFlow(HistoryWorker.NAME)){id,infos->
-                HistoryRules.workState(infos.filter{HistoryRules.acceptsGeneration(it.tags,id)}.map{it.state.name})
-            }.distinctUntilChanged().collect{work->mutable.update{it.copy(historyWork=work)}}
         }
         viewModelScope.launch {
             repo.snapshot.collect { snapshot->
@@ -144,6 +139,10 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
     internal suspend fun localInboxPage(accountId: String?,after: LocalInboxCursor?,limit: Int)=
         repo.localInboxPage(accountId,after,limit)
 
+    internal suspend fun localFolderPage(accountId: String?,role: FolderRole?,path: String?,after: LocalInboxCursor?,limit: Int)=
+        repo.localFolderPage(accountId,role,path,after,limit)
+    internal suspend fun localInboxIds(accountId: String?)=repo.localInboxIds(accountId)
+
     fun search(text: String, accountId: String?, scope: MailFolder) {
         val previous = query.value
         if (previous.text == text && previous.accountId == accountId && previous.scope == scope) return
@@ -154,11 +153,10 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
 
     fun moreSearchResults() { query.update { it.copy(limit = it.limit + SEARCH_PAGE_SIZE) } }
     fun retrySearch() { query.update { it.copy(attempt = it.attempt + 1) } }
-    fun canOpen(id: String): Boolean {
+    suspend fun messageForOpening(id: String): MailItem? {
         val snapshot=repo.snapshot.value
-        if(snapshot.messages.any{it.id==id && !it.pendingDelete})return true
-        mutable.update{it.copy(messages=snapshot.messages,history=snapshot.history,actions=snapshot.actions)}
-        return false
+        val item=snapshot.messages.firstOrNull { it.id==id } ?: repo.cachedMessage(id)
+        return item?.takeUnless { it.pendingDelete }
     }
     suspend fun notificationMessage(id: String)=repo.cachedMessage(id)
     suspend fun preserveDraft(draft: ComposeDraft) {
@@ -279,17 +277,11 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
             }catch(e: CancellationException){throw e}catch(e: Exception){if(manual)notice(friendlyError(e),error=true)}
         }
     }
-    fun discoverFolders()=work{repo.discoverFolders()}
-    fun startFolderHistories(folders: List<ServerFolder>)=work{repo.startFolderHistories(folders);notice("Загрузка выбранных папок запущена")}
-    fun loadFolderHistory(accountId: String,path: String)=work{repo.loadFolderHistory(accountId,path);notice("История папки загружается в фоне")}
-    fun pauseFolderHistory(accountId: String,path: String)=work{repo.pauseFolderHistory(accountId,path);notice("Загрузка папки приостановлена")}
     fun retryAction(id: String,confirmed: Boolean=false)=work{repo.retryAction(id,confirmed);notice("Действие возвращено в очередь")}
     fun cancelAction(id: String)=work{repo.cancelAction(id);notice("Ожидающее действие отменено")}
     fun setFastMail(enabled: Boolean){(getApplication<Application>() as MailApplication).fastMail.setEnabled(enabled)}
     fun storageStatus()=work{repo.storageStatus()}
     fun allowMobileArchive(value: Boolean)=work{repo.allowMobileArchive(value)}
-    fun setCacheLimit(value: Int)=work{repo.setCacheLimit(value)}
-    fun clearCache()=work{repo.trimCache(clear=true);notice("Кэш очищен. Черновики и Исходящие сохранены.")}
     fun refresh() {check(true)}
     private fun check(manual: Boolean) {
         if(checking?.isActive==true)return
@@ -315,7 +307,9 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
         notice((if(result.removed.isNotEmpty())"К удалению: ${result.removed.size}" else if(result.errors.isEmpty())"Письма уже удалены или перемещены" else "")+
             (if(result.errors.isNotEmpty())(if(result.removed.isNotEmpty())"\n" else "")+result.errors.joinToString("\n")else ""),error=result.errors.isNotEmpty())
     }
-    fun startHistory(ids: List<String>)=work{HistoryWorker.enqueue(getApplication(),repo.startHistory(ids));notice("Загрузка истории запущена")}
+    fun startArchive(ids: List<String>)=work{repo.startArchive(ids)}
+    fun pauseArchive()=work{repo.pauseArchive()}
+    fun retryArchive()=work{repo.retryArchive()}
     fun spamMessages(ids: Set<String>,toInbox: Boolean,onMoved: (Set<String>)->Unit)=work {
         val result=repo.spamMessages(ids,toInbox)
         mutable.update{it.copy(opened=it.opened?.takeUnless{m->m.id in result.removed})}
@@ -323,19 +317,11 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
         val message=if(result.removed.isNotEmpty())"${if(toInbox)"К возврату во Входящие" else "К перемещению в Спам"}: ${result.removed.size}. Действие сохранено в очереди." else "Подходящих писем нет."
         notice((listOf(message)+result.errors).joinToString("\n"),error=result.errors.isNotEmpty())
     }
-    fun resumeHistory()=startHistory(mutable.value.historyDownload.accountIds)
-    fun pauseHistory()=work{repo.pauseHistory();HistoryWorker.cancel(getApplication());notice("Загрузка приостановлена. Полученные письма сохранены.")}
     fun setDefaultAccount(id: String?)=work{repo.setDefaultAccount(id);notice("Ящик отправителя по умолчанию сохранён")}
     fun reply(message: MailItem,onReady: (ComposeDraft)->Unit)=work{onReady(repo.reply(message))}
     fun forward(message: MailItem,senderId: String,onReady: (ComposeDraft)->Unit)=work{onReady(repo.forward(message,senderId))}
     fun retryForward(id: String){viewModelScope.launch{try{repo.retryForward(id)}catch(e: CancellationException){throw e}catch(e: Exception){notice(friendlyError(e),error=true)}}}
     fun removeForwardFile(id: String,key: String){viewModelScope.launch{try{repo.removeForwardFile(id,key)}catch(e: CancellationException){throw e}catch(e: Exception){notice(friendlyError(e),error=true)}}}
-    fun loadOlder(accountId: String?) = work {
-        val before=repo.snapshot.value.messages.count{it.localFolder=="inbox" && (accountId==null || it.accountId==accountId)}
-        val result=repo.loadOlder(accountId)
-        val added=repo.snapshot.value.messages.count{it.localFolder=="inbox" && (accountId==null || it.accountId==accountId)}-before
-        notice(if(result.errors.isNotEmpty())result.errors.joinToString("\n") else if(added>0)"Загружено ещё $added писем" else "Более старых писем нет")
-    }
     fun read(m: MailItem){
         if(!m.unread || mutable.value.accounts.none{it.id==m.accountId && it.enabled})return
         viewModelScope.launch { try{val result=repo.markRead(setOf(m.id),unread=false);if(result.errors.isNotEmpty())notice(result.errors.joinToString("\n"),error=true)}catch(e: CancellationException){throw e}catch(e: Exception){notice(friendlyError(e),error=true)} }

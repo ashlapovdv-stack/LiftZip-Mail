@@ -8,6 +8,20 @@ previous=upgrade-baseline-release/app/build/outputs/apk/release/app-release.apk
 optimized=app/build/outputs/apk/release/app-release.apk
 report=optimized-upgrade-check.txt
 trap 'adb logcat -d -s AndroidRuntime:E ActivityManager:W' ERR
+fixture=$(mktemp -d)
+trap 'rm -rf "$fixture"' EXIT
+
+# Called with the app stopped. Copy the WAL together with the main DB so committed
+# rows are visible even when the previous process did not run a checkpoint.
+copy_history_files() {
+    local destination=$1
+    mkdir -p "$destination"
+    adb pull "$user_dir/databases/mail-v1.db" "$destination/mail-v1.db"
+    if adb shell test -f "$user_dir/databases/mail-v1.db-wal"; then
+        adb pull "$user_dir/databases/mail-v1.db-wal" "$destination/mail-v1.db-wal"
+    fi
+    adb pull "$user_dir/shared_prefs/mail-settings.xml" "$destination/mail-settings.xml"
+}
 
 adb install -r "$baseline"
 adb shell am start -W -n "$activity"
@@ -19,7 +33,20 @@ adb install -r "$previous"
 adb shell am start -W -n "$activity"
 adb shell dumpsys package "$package" > previous-package.txt
 previous_code=$(sed -En 's/^[[:space:]]*versionCode=([0-9]+).*$/\1/p' previous-package.txt)
+adb root
+adb wait-for-device
+for attempt in {1..30}; do
+    if adb shell test -s "$user_dir/shared_prefs/mail-settings.xml"; then break; fi
+    sleep 1
+done
 adb shell am force-stop "$package"
+copy_history_files "$fixture/previous"
+python3 scripts/upgrade-history-fixture.py seed "$fixture/previous"
+# Preserve Android ownership, permissions and SELinux labels of the original files.
+# The host checkpoint folded all committed pages into this emulator-only fixture.
+adb shell -T "cat > '$user_dir/databases/mail-v1.db'" < "$fixture/previous/mail-v1.db"
+adb shell rm -f "$user_dir/databases/mail-v1.db-wal" "$user_dir/databases/mail-v1.db-shm"
+adb shell -T "cat > '$user_dir/shared_prefs/mail-settings.xml'" < "$fixture/previous/mail-settings.xml"
 adb logcat -c
 
 adb install -r "$optimized"
@@ -37,8 +64,6 @@ if grep -Eq 'flags=\[[^]]*DEBUGGABLE' optimized-package.txt; then
     echo "The optimized app must not be debuggable." >&2
     exit 1
 fi
-adb root
-adb wait-for-device
 adb shell test -f "$user_dir/files/upgrade-probe"
 adb shell am start -W -n "$activity" | tee -a "$report"
 grep -Fx "Status: ok" "$report"
@@ -52,4 +77,12 @@ if grep -q 'FATAL EXCEPTION' optimized-runtime.txt; then
     cat optimized-runtime.txt >&2
     exit 1
 fi
+for attempt in {1..30}; do
+    if adb shell grep -q history-mode-v2 "$user_dir/shared_prefs/mail-settings.xml"; then break; fi
+    sleep 1
+done
+adb shell am force-stop "$package"
+copy_history_files "$fixture/upgraded"
+python3 scripts/upgrade-history-fixture.py verify "$fixture/upgraded"
+echo "Verified archived body, pending UID, flags, disabled account, paused selection, mobile policy and theme." >> "$report"
 echo "Signed release upgrade from build $previous_code to $code retained app data and launched." >> "$report"

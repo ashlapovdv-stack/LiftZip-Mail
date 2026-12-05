@@ -18,6 +18,22 @@ class SearchArchiveTest {
         assertFalse(ArchiveNetwork.allowed(true,internet=false,wifi=false))
     }
 
+    @Test fun offlineArchiveKeepsBothReadableAlternativesAndInlineAttachmentMetadata() {
+        val plain=MimeBodyPart().apply{setText("Текст для поиска","UTF-8")}
+        val html=MimeBodyPart().apply{setContent("<b>Форматирование</b>","text/html; charset=UTF-8")}
+        val image=object: MimeBodyPart(){
+            override fun getInputStream(): InputStream=throw AssertionError("Inline payload requested")
+        }.apply{setText("pixels");setHeader("Content-Type","image/png");setHeader("Content-ID","<logo>")}
+        val related=MimeBodyPart().apply{setContent(MimeMultipart("related").apply{addBodyPart(html);addBodyPart(image)})}
+        val message=MimeMessage(Session.getInstance(Properties())).apply{
+            setContent(MimeMultipart("alternative").apply{addBodyPart(plain);addBodyPart(related)});saveChanges()
+        }
+        val result=MimeReader(archiveText=true,htmlToText={ "Форматирование" }).read(message)
+        assertEquals("Текст для поиска",result.text)
+        assertTrue(result.html.contains("<b>Форматирование</b>"))
+        assertEquals(listOf("logo"),result.attachments.map{it.contentId})
+    }
+
     @Test fun fullTextIncludesTheTailAndLeavesAttachmentBytesUntouched() {
         val tail="номер ДК-5198"
         val body="ab ".repeat(185000)+tail

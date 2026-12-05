@@ -33,24 +33,6 @@ class SyncRulesTest {
     @Test fun refreshOnlyNotifiesForNewUnreadUids() {
         assertEquals(setOf("b"),SyncRules.newUnreadIds(listOf(mail("a")),listOf(mail("a"),mail("b"),mail("c",false)),true))
     }
-    @Test fun selectedMailboxesAreProcessedWithoutTouchingUnselectedMailboxes() {
-        val job=HistoryDownload("job",listOf("b"),"running")
-        assertEquals("b",SyncRules.nextHistoryAccount(job,listOf(account("a"),account("b")),emptyMap(),emptySet()))
-    }
-    @Test fun finishedAndDisconnectedMailboxesAreSkipped() {
-        val job=HistoryDownload("job",listOf("removed","a","b"),"running")
-        assertEquals("b",SyncRules.nextHistoryAccount(job,listOf(account("a"),account("b")),mapOf("a" to InboxHistory(200,false)),emptySet()))
-    }
-    @Test fun oneFailingMailboxDoesNotPreventOthersFromLoading() {
-        val job=HistoryDownload("job",listOf("a","b"),"running")
-        assertEquals("b",SyncRules.nextHistoryAccount(job,listOf(account("a"),account("b")),emptyMap(),setOf("a")))
-    }
-    @Test fun pauseAndCompletionStopHistoryRequests() {
-        listOf("paused","done","idle").forEach{status->assertNull(SyncRules.nextHistoryAccount(HistoryDownload("job",listOf("a"),status),listOf(account("a")),emptyMap(),emptySet()))}
-    }
-    @Test fun aWaitingJobCanContinueAfterNetworkRecovery() {
-        assertEquals("a",SyncRules.nextHistoryAccount(HistoryDownload("job",listOf("a"),"waiting"),listOf(account("a")),emptyMap(),emptySet()))
-    }
     @Test fun pollingSettingsCannotRequestAnUnsupportedBackgroundInterval() {
         assertEquals(PollSettings(1,15),PollSettings.normalized(-1,1))
         assertEquals(PollSettings(5,0),PollSettings.normalized(5,0))

@@ -1,7 +1,6 @@
 package ru.liftzip.mail
 
 import android.content.Context
-import android.os.SystemClock
 import androidx.work.*
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -10,8 +9,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -137,47 +134,6 @@ class MailWorker(context: Context,params: WorkerParameters): CoroutineWorker(con
                 val stage=if(runCatching{operation.result.get()}.isSuccess)BackgroundStage.APPLIED else BackgroundStage.SCHEDULE_FAILED
                 journal.record(BackgroundSource.SCHEDULER,stage,detail=detail)
             },ContextCompat.getMainExecutor(context))
-        }
-    }
-}
-
-class HistoryWorker(context: Context,params: WorkerParameters): CoroutineWorker(context,params) {
-    override suspend fun doWork(): Result {
-        val generation=inputData.getString("generation")?:return Result.failure()
-        val repo=(applicationContext as MailApplication).repository
-        return try {
-            repo.load()
-            val failed=mutableSetOf<String>()
-            val started=SystemClock.elapsedRealtime()
-            while(true) {
-                currentCoroutineContext().ensureActive()
-                val step=repo.historyStep(generation,failed)
-                step.failedAccount?.let{failed+=it}
-                if(step.retry)return Result.retry()
-                if(!step.more)return Result.success()
-                if(SystemClock.elapsedRealtime()-started>=150_000) {
-                    // Chunked jobs resume from persisted UIDs without an hours-long worker.
-                    repo.waitHistory(generation)
-                    enqueue(applicationContext,generation,ExistingWorkPolicy.APPEND_OR_REPLACE)
-                    return Result.success()
-                }
-            }
-            @Suppress("UNREACHABLE_CODE") Result.success()
-        }catch(e: CancellationException){
-            withContext(NonCancellable){runCatching{repo.waitHistory(generation)}}
-            throw e
-        }catch(e: Exception){repo.waitHistory(generation);Result.retry()}
-    }
-    companion object {
-        const val NAME="mail-history"
-        fun cancel(context: Context)=WorkManager.getInstance(context).cancelUniqueWork(NAME)
-        fun enqueue(context: Context,generation: String,policy: ExistingWorkPolicy=ExistingWorkPolicy.REPLACE) {
-            val work=OneTimeWorkRequestBuilder<HistoryWorker>()
-                .setInputData(workDataOf("generation" to generation))
-                .addTag(HistoryRules.GENERATION_TAG+generation)
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,10,TimeUnit.SECONDS).build()
-            WorkManager.getInstance(context).enqueueUniqueWork(NAME,policy,work)
         }
     }
 }

@@ -157,13 +157,15 @@ private val Paper=Color(0xFFF8F9F6)
 
 @Composable private fun MailApp(vm: MailViewModel=viewModel(),notificationRequest: NotificationOpenRequest?=null,onNotificationConsumed: (String)->Unit={}) {
     val s by vm.state.collectAsStateWithLifecycle()
+    val navigationScope=rememberCoroutineScope()
+    var historyReturn by rememberSaveable { mutableStateOf("settings") }
     val context=LocalContext.current
     var route by rememberSaveable { mutableStateOf("inbox") }
     var currentAccount by rememberSaveable { mutableStateOf<String?>(null) }
     var folder by rememberSaveable { mutableStateOf(MailFolder.INBOX) }
     var serverPath by rememberSaveable { mutableStateOf<String?>(null) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    var notificationFallback by remember { mutableStateOf<MailItem?>(null) }
+    var openingSummary by remember { mutableStateOf<MailItem?>(null) }
     val editorSession=remember{ComposeEditorSession()}
     val draftCache=remember(context.applicationContext){DraftSessionCache(context.applicationContext)}
     val draftSaver=remember(draftCache){draftSessionSaver(draftCache,editorSession)}
@@ -172,7 +174,6 @@ private val Paper=Color(0xFFF8F9F6)
     SideEffect{if(draft==null)draftCache.clear()}
     var preview by rememberSaveable { mutableStateOf<OpenedAttachment?>(null) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    var historyReturn by rememberSaveable { mutableStateOf("inbox") }
     val inboxMemory=rememberSaveable(saver=InboxMemorySaver){mutableMapOf<String,InboxMemory>()}
     val savedScreens=rememberSaveableStateHolder()
     val inboxDrawer=rememberDrawerState(DrawerValue.Closed)
@@ -203,7 +204,7 @@ private val Paper=Color(0xFFF8F9F6)
         originalMessage=null
         if(uri!=null && message!=null)vm.saveOriginal(message,uri)
     }
-    fun goInbox(){route="inbox";selected=null;notificationFallback=null}
+    fun goInbox(){route="inbox";selected=null;openingSummary=null}
     fun systemInbox(){folder=MailFolder.INBOX;serverPath=null;preview=null;editing=null;goInbox()}
     fun openExternal(file: OpenedAttachment) {
         runCatching {
@@ -230,7 +231,7 @@ private val Paper=Color(0xFFF8F9F6)
             else {
                 val message=try{vm.notificationMessage(id)}catch(e: CancellationException){throw e}catch(e: Exception){vm.notice(friendlyError(e),error=true);null}
                 currentCoroutineContext().ensureActive()
-                selected=id;notificationFallback=message
+                selected=id;openingSummary=message
                 if(message==null)route="message-missing"
                 else {route="reader";vm.notificationOpened(id)}
             }
@@ -271,15 +272,15 @@ private val Paper=Color(0xFFF8F9F6)
                     else key(account.id){AddAccount(s.busy,initial=account,onBack={route="settings"},onAdd={a,p->vm.editAccount(a,p){if(route=="edit" && editing==a.id){route="settings";editing=null}}})}
                 }
                 route=="actions" -> ActionsScreen(s,onBack={goInbox()},onRetry=vm::retryAction,onCancel=vm::cancelAction,onAccounts={route="settings"})
-                route=="history" -> HistoryScreen(s,onBack={route=historyReturn},onStart=vm::startHistory,onPause=vm::pauseHistory,onResume=vm::resumeHistory,onFolders={route="folder-history"})
-                route=="folder-history" -> FolderHistoryScreen(s,onBack={route="history"},onDiscover=vm::discoverFolders,onStart=vm::startFolderHistories,onPause=vm::pauseFolderHistory)
+                route=="history" || route=="folder-history" -> HistoryScreen(s,onBack={route=historyReturn},onStart=vm::startArchive,
+                    onPause=vm::pauseArchive,onRetry=vm::retryArchive,onMobile=vm::allowMobileArchive)
                 route=="settings" -> SettingsScreen(s,onBack={goInbox()},onAdd={route="add"},onEdit={editing=it;route="edit"},onSection={route=it},
                     onHistory={historyReturn="settings";route="history"},onRemove={id->if(currentAccount==id){currentAccount=null;serverPath=null};vm.removeAccount(id)})
                 route=="delivery" -> DeliverySettingsScreen(s,onBack={route="settings"},onPoll=vm::setPoll,onFastMail=vm::setFastMail,onPermission={
                     if(Build.VERSION.SDK_INT>=33 && !s.notificationAccess.permission)notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                     else context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName))
                 },onDiagnostics={route="diagnostics"})
-                route=="storage" -> StorageSettingsScreen(s,onBack={route="settings"},onInspect=vm::storageStatus,onLimit=vm::setCacheLimit,onClear=vm::clearCache,onMobileArchive=vm::allowMobileArchive)
+                route=="storage" -> StorageSettingsScreen(s,onBack={route="settings"},onInspect=vm::storageStatus)
                 route=="appearance" -> AppearanceSettingsScreen(s,onBack={route="settings"},onAutoHide=vm::setAutoHidePanels,onStyle=vm::setStyle)
                 route=="sender" -> SenderSettingsScreen(s,onBack={route="settings"},onDefault=vm::setDefaultAccount)
                 route=="advanced" -> AdvancedSettingsScreen(onBack={route="settings"},onSection={route=it})
@@ -347,7 +348,7 @@ private val Paper=Color(0xFFF8F9F6)
                 }
                 route=="reader" -> {
                     val summary=s.messages.find{it.id==selected}
-                    val full=s.opened?.takeIf{it.id==selected}?:notificationFallback?.takeIf{it.id==selected}
+                    val full=s.opened?.takeIf{it.id==selected}?:openingSummary?.takeIf{it.id==selected}
                     val message=full?.let{if(summary==null)it else it.copy(unread=summary.unread,starred=summary.starred)}?:summary
                     if(message==null)MissingMessageScreen(onBack={goInbox()})
                     else ReaderDrawer(s,currentAccount,serverPath,onAccount={currentAccount=it;serverPath=null;goInbox()},onEnable=vm::setAccountEnabled,
@@ -377,13 +378,22 @@ private val Paper=Color(0xFFF8F9F6)
                 else -> {
                     val memoryKey="${currentAccount?:"all"}:${folder.name}:${serverPath.orEmpty()}"
                     val memory=inboxMemory.getOrPut(memoryKey){InboxMemory()}
-                    savedScreens.SaveableStateProvider(memoryKey){InboxScreen(s,currentAccount,folder,serverPath,memory,drawerState=inboxDrawer,readLocalInboxPage=vm::localInboxPage,onAccount={currentAccount=it;serverPath=null},onEnable=vm::setAccountEnabled,onFolder={folder=it;serverPath=null},
+                    savedScreens.SaveableStateProvider(memoryKey){InboxScreen(s,currentAccount,folder,serverPath,memory,drawerState=inboxDrawer,readLocalInboxPage=vm::localInboxPage,readLocalFolderPage=vm::localFolderPage,readLocalInboxIds=vm::localInboxIds,
+                    onHistory={historyReturn="inbox";route="history"},onAccount={currentAccount=it;serverPath=null},onEnable=vm::setAccountEnabled,onFolder={folder=it;serverPath=null},
                     onServerFolder={currentAccount=it.accountId;folder=MailFolder.INBOX;serverPath=it.path},onQueue={route="actions"},onAdd={route="add"},onExit={(context as? ComponentActivity)?.finish()},
                     onNoticeAnchor={anchor("inbox",it)},onSettings={route="settings"},onDelivery={route="delivery"},onRefresh={if(serverPath!=null || folder in setOf(MailFolder.SENT,MailFolder.DRAFTS))vm.refreshFolders(folder,currentAccount,serverPath)else vm.refresh()},onCompose={compose()},onStar=vm::star,onMarkRead=vm::markRead,onDelete=vm::deleteMessages,onSpam=vm::spamMessages,onSearch={vm.search(it,currentAccount,folder.searchScope)},onMoreSearch=vm::moreSearchResults,onRetrySearch=vm::retrySearch,onOpen={m->
-                        if(s.loaded && !vm.canOpen(m.id))return@InboxScreen
                         selected=m.id
-                        if(FolderRules.draft(m))vm.openDraft(m.id){full->if(route=="inbox" && selected==m.id)compose(full)}
-                        else route="reader"
+                        navigationScope.launch {
+                            val row=try { if(s.loaded)vm.messageForOpening(m.id) else m }
+                                catch(e: CancellationException){throw e}
+                                catch(e: Exception){vm.notice(friendlyError(e),error=true);null}
+                            if(route!="inbox" || selected!=m.id)return@launch
+                            if(row==null){selected=null;return@launch}
+                            openingSummary=row
+                            if(FolderRules.draft(row))vm.openDraft(row.id){draftValue->
+                                if(route=="inbox" && selected==row.id)compose(draftValue)
+                            } else route="reader"
+                        }
                     })}
                 }
             }
@@ -495,7 +505,9 @@ private val Paper=Color(0xFFF8F9F6)
     onMarkRead: (Set<String>,Boolean,(Set<String>)->Unit)->Unit,onDelete: (Set<String>,(Set<String>)->Unit)->Unit,onSearch: (String)->Unit,onOpen: (MailItem)->Unit,
     onSpam: (Set<String>,Boolean,(Set<String>)->Unit)->Unit={_,_,_->},drawerState: DrawerState?=null,
     readLocalInboxPage: (suspend (String?,LocalInboxCursor?,Int)->LocalInboxPage)?=null,
-    onMoreSearch: () -> Unit = {}, onRetrySearch: () -> Unit = {}) {
+    onMoreSearch: () -> Unit = {}, onRetrySearch: () -> Unit = {},
+    readLocalFolderPage: (suspend (String?,FolderRole?,String?,LocalInboxCursor?,Int)->LocalInboxPage)?=null,
+    readLocalInboxIds: (suspend (String?)->Set<String>)?=null,onHistory: (() -> Unit)?=null) {
     val style=LocalMailStyle.current
     val navigationAccent=if(isSystemInDarkTheme())MaterialTheme.colorScheme.primary else style.navAccent
     val contactPhotos=rememberContactPhotos()
@@ -504,6 +516,7 @@ private val Paper=Color(0xFFF8F9F6)
     val scope=rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var checked by remember { mutableStateOf(arrayListOf<String>()) }
+    var bulkInboxIds by remember(accountId,folder,serverPath,query) { mutableStateOf(emptySet<String>()) }
     var exitRequested by rememberSaveable { mutableStateOf(false) }
     var deleting by remember{mutableStateOf<Set<String>?>(null)}
     val controlsProgress=memory.controlsProgress
@@ -537,8 +550,10 @@ private val Paper=Color(0xFFF8F9F6)
         mutableStateOf(if(s.startupInbox)InboxRows(s.messages) else if(query.isBlank())memory.rows else null)
     }
     var pinFirstId by remember(accountId,folder,serverPath,query){mutableStateOf<String?>(null)}
-    val usesLocalPages=readLocalInboxPage!=null && folder==MailFolder.INBOX && serverPath==null && query.isBlank()
-    LaunchedEffect(s.startupInbox,s.messages,s.accounts,s.actions,accountId,folder,query,s.searchIds,s.serverSearchIds,s.searchQuery,s.searchAccountId,s.searchScope,serverPath) {
+    val inboxView=folder==MailFolder.INBOX && serverPath==null
+    val archiveRole=when(folder){MailFolder.SENT->FolderRole.SENT;MailFolder.DRAFTS->FolderRole.DRAFTS;else->null}
+    val usesLocalPages=query.isBlank() && (if(inboxView) readLocalInboxPage!=null else readLocalFolderPage!=null && (serverPath!=null || archiveRole!=null))
+    LaunchedEffect(s.startupInbox,s.messages,s.accounts,s.actions,s.archive.revision.takeIf{usesLocalPages},accountId,folder,query,s.searchIds,s.serverSearchIds,s.searchQuery,s.searchAccountId,s.searchScope,serverPath) {
         fun publish(updated: InboxRows) {
             val atTop=!memory.list.isScrollInProgress && memory.list.firstVisibleItemIndex==0 && memory.list.firstVisibleItemScrollOffset==0
             val first=updated.ids.firstOrNull()
@@ -553,7 +568,10 @@ private val Paper=Color(0xFFF8F9F6)
             visibleState.value=InboxRows(s.messages)
             return@LaunchedEffect
         }
-        if(readLocalInboxPage!=null && usesLocalPages) {
+        if(usesLocalPages) {
+            suspend fun readPage(after: LocalInboxCursor?,limit: Int)=if(inboxView)
+                requireNotNull(readLocalInboxPage)(accountId,after,limit)
+            else requireNotNull(readLocalFolderPage)(accountId,archiveRole,serverPath,after,limit)
             try {
                 // Retain the loaded window on refresh or when returning to a lower row.
                 val limit=maxOf(LOCAL_INBOX_PAGE_SIZE,memory.rows?.items?.size?:0,
@@ -562,12 +580,12 @@ private val Paper=Color(0xFFF8F9F6)
                     if(list.firstVisibleItemIndex!=0 || list.firstVisibleItemScrollOffset!=0)
                         visibleState.value?.ids?.getOrNull(list.firstVisibleItemIndex) else null
                 }
-                var page=readLocalInboxPage(accountId,null,limit)
+                var page=readPage(null,limit)
                 val window=page.items.toMutableList()
-                if(anchor!=null && s.messages.any{it.id==anchor && !it.pendingDelete && it.localFolder=="inbox"}) {
+                if(anchor!=null && s.messages.any{it.id==anchor && !it.pendingDelete}) {
                     while(window.none{it.id==anchor}) {
                         val cursor=page.next?:break
-                        page=readLocalInboxPage(accountId,cursor,LOCAL_INBOX_PAGE_SIZE)
+                        page=readPage(cursor,LOCAL_INBOX_PAGE_SIZE)
                         window+=page.items
                     }
                 }
@@ -579,7 +597,7 @@ private val Paper=Color(0xFFF8F9F6)
                 }.collect { nearEnd->
                     val cursor=page.next
                     if(nearEnd!=null && cursor!=null) {
-                        page=readLocalInboxPage(accountId,cursor,LOCAL_INBOX_PAGE_SIZE)
+                        page=readPage(cursor,LOCAL_INBOX_PAGE_SIZE)
                         val existing=visibleState.value?.items.orEmpty()
                         val priorIds=visibleState.value?.byId.orEmpty()
                         publish(InboxRows(existing+page.items.filterNot{it.id in priorIds}))
@@ -610,20 +628,20 @@ private val Paper=Color(0xFFF8F9F6)
     val visibleUnread=rows?.unread?:0
     val visibleById=rows?.byId.orEmpty()
     // Bulk selection includes all saved inbox messages, even past the loaded UI pages.
-    val hasSelectionOutsidePage=usesLocalPages && checked.any{it !in visibleById}
+    val hasSelectionOutsidePage=usesLocalPages && inboxView && checked.any{it !in visibleById}
     val selectionById=remember(rows,s.messages.takeIf{hasSelectionOutsidePage},s.accounts,accountId){
-        if(hasSelectionOutsidePage)SyncRules.activeMessages(s.messages,s.accounts,accountId)
+        if(hasSelectionOutsidePage)visibleById + SyncRules.activeMessages(s.messages,s.accounts,accountId)
             .filter{it.localFolder=="inbox"}.associateBy{it.id}
         else visibleById
     }
-    val selected=remember(checked,selectionById){checked.filterTo(mutableSetOf()){it in selectionById}}
+    val selected=remember(checked,selectionById,bulkInboxIds){checked.filterTo(mutableSetOf()){it in selectionById || it in bulkInboxIds}}
     val selectionMode=selected.isNotEmpty()
     val chromeFraction=remember(controlsProgress){ {controlsProgress.floatValue} }
     val panelMetrics=remember(memory){mutableStateOf<InboxPanelMetrics?>(null)}
     val nearEnd=remember(memory){derivedStateOf{val info=memory.list.layoutInfo;info.totalItemsCount==0 || (info.visibleItemsInfo.lastOrNull()?.index?:0)>=info.totalItemsCount-3}}
     val nearEndValue=remember(nearEnd){{nearEnd.value}}
     var scrollableContent by remember(memory){mutableStateOf<Boolean?>(null)}
-    val historyFooter=folder==MailFolder.INBOX && serverPath==null && !s.startupInbox && query.isBlank()
+    val historyFooter=inboxView && !s.startupInbox && query.isBlank() && onHistory!=null
     val searchPending = query.isNotBlank() && (s.searchQuery != query || s.searchAccountId != accountId || s.searchScope != folder.searchScope || s.searching || s.serverSearching)
     val itemKeys=remember(visibleIds,historyFooter){buildSet<Any>{if(visibleIds.isEmpty())add("empty")else addAll(visibleIds);if(historyFooter)add("history-footer")}}
     if(visibleState.value!=null)ObserveInboxScrollability(memory.list,itemKeys,visibleIds to LocalDensity.current.fontScale,panelMetrics){scrollable->
@@ -639,22 +657,25 @@ private val Paper=Color(0xFFF8F9F6)
     LaunchedEffect(drawer.currentValue,s.autoHidePanels){if(!s.autoHidePanels || drawer.currentValue==DrawerValue.Open)showPanels()}
 
     val current=s.accounts.find{it.id==accountId}
-    val selectedAccounts=remember(s.accounts,accountId){s.accounts.filter{if(accountId==null)it.enabled else it.id==accountId}}
-    val hasOlder=remember(selectedAccounts,s.messages,s.history){selectedAccounts.any{SyncRules.needsHistory(it.id,s.messages,s.history[it.id])}}
-    val total=remember(selectedAccounts,s.history){selectedAccounts.takeIf{accounts->accounts.all{s.history[it.id]?.total!=null}}?.sumOf{s.history[it.id]?.total?:0}}
-    val selectedIds=remember(selectedAccounts){selectedAccounts.map{it.id}.toSet()}
-    val loaded=remember(s.messages,selectedIds){s.messages.count{it.localFolder=="inbox" && it.accountId in selectedIds}}
     fun toggle(id: String){checked=ArrayList(if(id in selected)selected-id else selected+id)}
     fun mark(unread: Boolean){onMarkRead(selected,unread){updated->checked=ArrayList(checked.filter{it !in updated})}}
     fun spam(toInbox: Boolean){onSpam(selected,toInbox){updated->checked=ArrayList(checked.filter{it !in updated})}}
     fun selectAll(){
-        val ids=if(usesLocalPages)SyncRules.activeMessages(s.messages,s.accounts,accountId)
-            .filter{it.localFolder=="inbox"}.map{it.id} else visibleIds
-        checked=ArrayList(ids)
+        if(usesLocalPages && inboxView && readLocalInboxIds!=null) {
+            val before=checked
+            scope.launch {
+                val ids=readLocalInboxIds(accountId)
+                if(checked===before) {bulkInboxIds=ids;checked=ArrayList(ids)}
+            }
+        } else {
+            val ids=if(usesLocalPages && inboxView)SyncRules.activeMessages(s.messages,s.accounts,accountId)
+                .filter{it.localFolder=="inbox"}.map{it.id} else visibleIds
+            checked=ArrayList(ids)
+        }
     }
     val selectedRows=remember(selectionById,selected){selected.mapNotNull(selectionById::get)}
-    val canSpam=selectedRows.isNotEmpty() && selectedRows.all{SpamRules.eligible(it,false)}
-    val canRestore=selectedRows.isNotEmpty() && selectedRows.all{SpamRules.eligible(it,true)}
+    val canSpam=selected.isNotEmpty() && selectedRows.all{SpamRules.eligible(it,false)}
+    val canRestore=selectedRows.isNotEmpty() && selectedRows.size==selected.size && selectedRows.all{SpamRules.eligible(it,true)}
     val selectionActions=buildList {
         add(SelectionAction("Выбрать все загруженные",Icons.Outlined.SelectAll,::selectAll))
         add(SelectionAction("Отметить прочитанными",Icons.Outlined.MarkEmailRead){mark(false)})
@@ -670,7 +691,7 @@ private val Paper=Color(0xFFF8F9F6)
             if(rows.any(TrashRules::local))Text("Черновики будут удалены; удаление серверной копии выполнится при подключении к сети.")
         }},confirmButton={TextButton(onClick={deleting=null;onDelete(ids){removed->checked=ArrayList(checked.filter{it !in removed})}},enabled=rows.isNotEmpty() && !s.busy){Text("Удалить")}},dismissButton={TextButton(onClick={deleting=null}){Text("Отмена")}})
     }
-    LaunchedEffect(selectionById){checked=ArrayList(checked.filter{it in selectionById})}
+    LaunchedEffect(selectionById,bulkInboxIds){checked=ArrayList(checked.filter{it in selectionById || it in bulkInboxIds})}
     LaunchedEffect(memory,visibleIds.firstOrNull(),usingStartupRows) {
         if(!usingStartupRows && visibleIds.isNotEmpty()) {
             val restore=memory.restore
@@ -813,10 +834,7 @@ private val Paper=Color(0xFFF8F9F6)
                             TextButton(onClick=onMoreSearch,modifier=Modifier.fillMaxWidth()){Text("Показать ещё")}
                         }
                         if(historyFooter)item(key="history-footer") {
-                            Column(Modifier.fillMaxWidth().padding(horizontal=22.dp,vertical=20.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                                Text(if(total==null)"Загружено $loaded писем" else "Загружено $loaded из $total",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                if(!hasOlder)Text("Все входящие загружены",Modifier.padding(top=8.dp),style=MaterialTheme.typography.labelSmall)
-                            }
+                            TextButton(onClick=requireNotNull(onHistory),modifier=Modifier.fillMaxWidth()) { Text("Загрузка истории") }
                         }
                     }
                 }
