@@ -413,6 +413,9 @@ class ReaderZoomDeviceTest {
         val view=loaded()
         rule.waitUntil(15_000){rule.onAllNodesWithText("Подготавливаем письмо…").fetchSemanticsNodes().isEmpty()}
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
+        // The control follows a 100,000-pixel spacer; Chromium can omit offscreen
+        // accessibility nodes. Bring it into view before measuring its screen position.
+        history.performScrollTo()
         val original=history.fetchSemanticsNode().boundsInRoot.top
         val density=view.resources.displayMetrics.density
         repeat(10) {cycle->

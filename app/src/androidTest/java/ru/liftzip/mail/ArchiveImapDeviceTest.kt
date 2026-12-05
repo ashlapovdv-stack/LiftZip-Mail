@@ -16,6 +16,7 @@ class ArchiveImapDeviceTest {
             when {
                 command.startsWith("LIST ") -> reply("* LIST (\\HasNoChildren) \"/\" INBOX")
                 command=="UID FETCH 1:* (UID FLAGS)" -> reply("* 1 FETCH (UID 1 FLAGS ())")
+                command=="UNSELECT" || command=="CLOSE" -> Unit
                 else -> return@LocalImapPeer false
             }
             reply(line.substringBefore(' ')+" OK done")
@@ -32,7 +33,10 @@ class ArchiveImapDeviceTest {
                     committed=true
                 },failed={error=it})
             assertFalse(committed)
-            assertTrue(error?.message.orEmpty().contains("неполный список"))
+            val failure = requireNotNull(error) { "Incomplete inventory was not reported" }
+            assertTrue(failure.stackTraceToString(), mailErrorChain(failure).any {
+                it.message.orEmpty().contains("неполный список")
+            })
         }
     }
 

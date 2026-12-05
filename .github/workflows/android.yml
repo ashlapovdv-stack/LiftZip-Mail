@@ -168,8 +168,8 @@ jobs:
             timeout 145s adb shell am instrument -w -e checkNetworkRecovery true -e class ru.liftzip.mail.BackgroundSchedulerDeviceTest ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > background-network-check.txt
             cat background-network-check.txt
             grep -Eq '^OK \(1 test\)' background-network-check.txt
-            bash scripts/device-tests.sh
             bash scripts/check-archive-reboot.sh
+            bash scripts/device-tests.sh
       - name: Save device test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -182,6 +182,7 @@ jobs:
             background-journal-check.txt
             background-network-check.txt
             archive-reboot-*.txt
+            history-ui-timing.txt
             device-timeout.txt
             ui-checks/
             app/build/reports/androidTests/

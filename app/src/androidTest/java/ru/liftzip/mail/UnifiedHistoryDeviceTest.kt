@@ -4,7 +4,11 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
+import android.os.Handler
+import android.os.Looper
 import android.os.StrictMode
+import android.os.SystemClock
+import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -14,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -112,7 +117,20 @@ class UnifiedHistoryDeviceTest {
                                 }
                             }) mainThreadIo.add(violation.stackTraceToString())
                     }.build()
+                val handler = Handler(Looper.getMainLooper())
+                val started = SystemClock.uptimeMillis()
+                val dispatchLagMs = mutableListOf<Long>()
+                val heartbeat = object : Runnable {
+                    private var due = started
+                    override fun run() {
+                        val now = SystemClock.uptimeMillis()
+                        dispatchLagMs.add(now - due)
+                        due = now + 16L
+                        handler.postAtTime(this, due)
+                    }
+                }
                 StrictMode.setThreadPolicy(policy)
+                handler.post(heartbeat)
                 try {
                     repo.load()
                     val first = repo.localInboxPage(owner.id, null, LOCAL_INBOX_PAGE_SIZE)
@@ -133,7 +151,34 @@ class UnifiedHistoryDeviceTest {
                     assertFalse(opened.unread)
                     assertTrue("The UI retained rows outside the visible page",
                         repo.snapshot.value.messages.size <= LOCAL_INBOX_PAGE_SIZE + 1)
+
+                    // Continue normal page requests for a measurable window even on fast devices.
+                    // The heartbeat runs on the same Looper that dispatches input to the app.
+                    var cursor = second.next
+                    var pagesRead = 2
+                    do {
+                        val page = repo.localInboxPage(owner.id, cursor, LOCAL_INBOX_PAGE_SIZE)
+                        assertTrue(page.items.isNotEmpty())
+                        cursor = page.next
+                        pagesRead++
+                    } while (pagesRead < 12 || SystemClock.uptimeMillis() - started < 1_000L)
+
+                    // Flush any overdue callback, including one blocked by the final request.
+                    val flushed = CompletableDeferred<Unit>()
+                    handler.post { flushed.complete(Unit) }
+                    flushed.await()
+                    val elapsed = SystemClock.uptimeMillis() - started
+                    val sorted = dispatchLagMs.sorted()
+                    val p95 = sorted[(sorted.size * 95 + 99) / 100 - 1]
+                    val max = sorted.last()
+                    val metrics = "durationMs=$elapsed inboxPages=$pagesRead searches=4 samples=${sorted.size} p95Ms=$p95 maxMs=$max"
+                    Log.i("ArchiveUiTiming", metrics)
+                    assertTrue("Too few main-queue callbacks during active archive reads: $metrics", sorted.size >= 8)
+                    // Detect a visible freeze; frame-by-frame rendering depends on the emulator.
+                    assertTrue("Main queue repeatedly lagged during archive work: $metrics", p95 < 250L)
+                    assertTrue("Main thread stalled during archive search or paging: $metrics", max < 1_000L)
                 } finally {
+                    handler.removeCallbacks(heartbeat)
                     StrictMode.setThreadPolicy(before)
                 }
             }

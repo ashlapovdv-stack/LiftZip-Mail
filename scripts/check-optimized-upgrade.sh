@@ -65,22 +65,44 @@ if grep -Eq 'flags=\[[^]]*DEBUGGABLE' optimized-package.txt; then
     exit 1
 fi
 adb shell test -f "$user_dir/files/upgrade-probe"
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
 adb shell am start -W -n "$activity" | tee -a "$report"
 grep -Fx "Status: ok" "$report"
 pid=$(adb shell pidof "$package" | tr -d '\r')
 test -n "$pid"
-adb shell uiautomator dump /sdcard/mail-optimized-window.xml
-adb shell cat /sdcard/mail-optimized-window.xml | grep -F "$package" > /dev/null
+# am start -W can return while the accessibility bridge is between windows. Only
+# inspect the app once this same process has completed migration and is resumed.
+window_visible=false
+deadline=$((SECONDS + 45))
+while (( SECONDS < deadline )); do
+    [[ "$(adb shell pidof "$package" | tr -d '\r')" == "$pid" ]] || break
+    adb shell dumpsys activity activities > "$fixture/activities.txt"
+    if grep -E '([Tt]opResumedActivity|mResumedActivity).*ru\.liftzip\.mail/[^ ]*MainActivity' "$fixture/activities.txt" >/dev/null &&
+       adb shell grep -q history-mode-v2 "$user_dir/shared_prefs/mail-settings.xml"; then
+        adb shell rm -f /sdcard/mail-optimized-window.xml
+        if timeout 15s adb shell uiautomator dump /sdcard/mail-optimized-window.xml &&
+           adb shell cat /sdcard/mail-optimized-window.xml > "$fixture/window.xml" &&
+           grep -Fq "package=\"$package\"" "$fixture/window.xml"; then
+            window_visible=true
+            break
+        fi
+    fi
+    sleep 1
+done
+if [[ "$window_visible" != true ]]; then
+    adb shell dumpsys window | grep -E 'mCurrentFocus=|mFocusedApp=' || true
+    adb shell dumpsys activity activities | grep -E '[Tt]opResumedActivity|mResumedActivity' || true
+    adb logcat --pid="$pid" -d -s AndroidRuntime:E SQLiteLog:E ActivityThread:W
+    echo "The upgraded activity did not expose a window in its original process after migration." >&2
+    exit 1
+fi
 test "$(adb shell pidof "$package" | tr -d '\r')" = "$pid"
 adb logcat --pid="$pid" -d -s AndroidRuntime:E > optimized-runtime.txt
 if grep -q 'FATAL EXCEPTION' optimized-runtime.txt; then
     cat optimized-runtime.txt >&2
     exit 1
 fi
-for attempt in {1..30}; do
-    if adb shell grep -q history-mode-v2 "$user_dir/shared_prefs/mail-settings.xml"; then break; fi
-    sleep 1
-done
 adb shell am force-stop "$package"
 copy_history_files "$fixture/upgraded"
 python3 scripts/upgrade-history-fixture.py verify "$fixture/upgraded"

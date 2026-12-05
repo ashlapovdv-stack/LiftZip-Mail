@@ -394,11 +394,18 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
                 if(!canVisit())break
                 try {
                     val folder=reader.call{(connection.getFolder(target.path) as IMAPFolder).also{it.open(Folder.READ_ONLY)}}
-                    try {
+                    val visitResult=runCatching {
                         val validity=reader.call{folder.uidValidity}
                         require(validity>0){"Сервер не сообщил версию папки."}
                         visit(target,ArchiveMailbox(reader,folder,validity){message,uid->envelope(account,folder,message,target.role,uid)})
-                    }finally{reader.call{if(folder.isOpen)folder.close(false)}}
+                    }
+                    try {
+                        reader.call{if(folder.isOpen)folder.close(false)}
+                    }catch(closeError: Exception){
+                        val primary=visitResult.exceptionOrNull() ?: throw closeError
+                        if(primary!==closeError)primary.addSuppressed(closeError)
+                    }
+                    visitResult.getOrThrow()
                 }catch(e: CancellationException){throw e}catch(e: Exception){failed(ArchiveFolderFailure(target.path,e));if(!connection.isConnected)break}
             }
         }finally {
