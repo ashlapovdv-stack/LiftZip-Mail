@@ -279,7 +279,7 @@ private val Paper=Color(0xFFF8F9F6)
                     if(Build.VERSION.SDK_INT>=33 && !s.notificationAccess.permission)notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                     else context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName))
                 },onDiagnostics={route="diagnostics"})
-                route=="storage" -> StorageSettingsScreen(s,onBack={route="settings"},onInspect=vm::storageStatus,onLimit=vm::setCacheLimit,onClear=vm::clearCache)
+                route=="storage" -> StorageSettingsScreen(s,onBack={route="settings"},onInspect=vm::storageStatus,onLimit=vm::setCacheLimit,onClear=vm::clearCache,onMobileArchive=vm::allowMobileArchive)
                 route=="appearance" -> AppearanceSettingsScreen(s,onBack={route="settings"},onAutoHide=vm::setAutoHidePanels,onStyle=vm::setStyle)
                 route=="sender" -> SenderSettingsScreen(s,onBack={route="settings"},onDefault=vm::setDefaultAccount)
                 route=="advanced" -> AdvancedSettingsScreen(onBack={route="settings"},onSection={route=it})
@@ -809,7 +809,7 @@ private val Paper=Color(0xFFF8F9F6)
                                 onStar={onStar(m)},busy=s.busy || s.startupInbox,contactPhotos=contactPhotos,
                                 last=index==visible.lastIndex,folderLabel=if(query.isBlank())null else FolderRules.searchLabel(m,s.folders))
                         }
-                        if(query.isNotBlank() && !searchPending && s.moreSearchResults)item(key="more-search") {
+                        if(query.isNotBlank() && !searchPending && (s.moreSearchResults || s.moreArchiveResults))item(key="more-search") {
                             TextButton(onClick=onMoreSearch,modifier=Modifier.fillMaxWidth()){Text("Показать ещё")}
                         }
                         if(historyFooter)item(key="history-footer") {

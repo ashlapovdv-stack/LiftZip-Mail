@@ -9,15 +9,15 @@ import java.nio.charset.Charset
 
 data class DecodedMail(val text: String, val attachments: List<Attachment>,val html: String="",val composer: ComposerSnapshot?=null)
 
-class MimeReader(private val checkCancelled: ()->Unit={},private val htmlToText: (String)->String=HtmlMail::text) {
+class MimeReader(private val checkCancelled: ()->Unit={},private val archiveText: Boolean=false,private val htmlToText: (String)->String=HtmlMail::text) {
     private val maxBytes=512*1024
     private val truncatedText="[Показана часть длинного письма]"
-    private fun limitText(value: String)=if(value.length>maxBytes)value.take(maxBytes)+"\n\n$truncatedText" else value
+    private fun limitText(value: String)=if(!archiveText && value.length>maxBytes)value.take(maxBytes)+"\n\n$truncatedText" else value
     private fun limitHtml(value: String)=if(value.length>maxBytes)value.take(maxBytes)+"<p>$truncatedText</p>" else value
     fun read(part: Part, path: String="root", depth: Int=0,draftId: String?=null): DecodedMail {
         checkCancelled()
         if(depth>12) return DecodedMail("[Часть письма не показана: слишком сложная структура]",emptyList())
-        val expectedDraftId=if(depth==0)part.getHeader("X-LiftZip-Draft-ID")?.firstOrNull() else draftId
+        val expectedDraftId=if(archiveText)null else if(depth==0)part.getHeader("X-LiftZip-Draft-ID")?.firstOrNull() else draftId
         val filename=part.fileName?.let { runCatching { MimeUtility.decodeText(it) }.getOrDefault(it) }
         if(part.isMimeType(ComposeCodec.MIME) && expectedDraftId!=null && filename.isNullOrBlank() && part.disposition.equals(Part.INLINE,true)) {
             val bytes=ByteArrayOutputStream()
@@ -37,6 +37,14 @@ class MimeReader(private val checkCancelled: ()->Unit={},private val htmlToText:
         if(part.isMimeType("multipart/*")) {
             checkCancelled()
             val multi=part.content as Multipart
+            if(archiveText && part.isMimeType("multipart/alternative")) {
+                val parts=(0 until multi.count.coerceAtMost(100)).map { i-> i to multi.getBodyPart(i) }
+                for((i,choice) in parts.sortedBy{if(it.second.isMimeType("text/plain"))0 else 1}){
+                    val value=read(choice,if(path=="root")"$i" else "$path.$i",depth+1,expectedDraftId)
+                    if(value.text.isNotBlank())return value
+                }
+                return DecodedMail("",emptyList())
+            }
             val pieces=(0 until multi.count.coerceAtMost(100)).map { index->read(multi.getBodyPart(index),if(path=="root")"$index" else "$path.$index",depth+1,expectedDraftId) }
             if(part.isMimeType("multipart/alternative")) {
                 val preferred=(0 until multi.count.coerceAtMost(100)).indexOfFirst { multi.getBodyPart(it).isMimeType("text/plain") }
@@ -48,6 +56,13 @@ class MimeReader(private val checkCancelled: ()->Unit={},private val htmlToText:
         if(part.isMimeType("text/plain")||part.isMimeType("text/html")) {
             checkCancelled()
             val charset=runCatching { Charset.forName(ContentType(part.contentType).getParameter("charset")?:"UTF-8") }.getOrDefault(Charsets.UTF_8)
+            if(archiveText) {
+                val raw=part.inputStream.bufferedReader(charset).use { input -> buildString {
+                    val chars=CharArray(8192)
+                    while(true){ checkCancelled(); val n=input.read(chars); if(n<0)break; append(chars,0,n) }
+                } }
+                return DecodedMail(if(part.isMimeType("text/html"))htmlToText(HtmlMail.cleanSource(raw)) else raw,emptyList())
+            }
             val buffer=ByteArrayOutputStream()
             var truncated=false
             part.inputStream.use { input->

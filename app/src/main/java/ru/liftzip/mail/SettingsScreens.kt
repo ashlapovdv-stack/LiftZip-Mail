@@ -8,6 +8,8 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -62,7 +64,7 @@ import java.util.Locale
         val sender=s.accounts.find{it.id==s.defaultAccountId}
         SettingsLink("Отправитель по умолчанию",sender?.email?:"Ящик открытой папки"){onSection("sender")}
         SettingsLink("Загрузить всю историю","Все или выбранные ящики",onHistory)
-        SettingsLink("Хранение","Кэш писем и вложений"){onSection("storage")}
+        SettingsLink("Хранение","Поиск по переписке, загрузка и кэш"){onSection("storage")}
         SettingsLink("Дополнительно","Диагностика и сведения о приложении"){onSection("advanced")}
     }
 }
@@ -192,13 +194,30 @@ import java.util.Locale
     }
 }
 
-@Composable fun StorageSettingsScreen(s: UiState,onBack: ()->Unit,onInspect: ()->Unit,onLimit: (Int)->Unit,onClear: ()->Unit) {
+@Composable fun StorageSettingsScreen(s: UiState,onBack: ()->Unit,onInspect: ()->Unit,onLimit: (Int)->Unit,onClear: ()->Unit,onMobileArchive: (Boolean)->Unit={}) {
     var expanded by remember{mutableStateOf(false)}
     var clear by remember{mutableStateOf(false)}
     LaunchedEffect(Unit){onInspect()}
     fun mb(bytes: Long)=String.format(Locale.forLanguageTag("ru"),"%.1f МБ",bytes/1048576.0)
-    if(clear)AlertDialog(onDismissRequest={clear=false},title={Text("Очистить кэш?")},text={Text("Тексты серверных писем и файлы для просмотра будут загружены заново при открытии. Черновики, Исходящие и сохранённые вами файлы останутся. Недавние и непрочитанные письма могут снова загрузиться в фоне.")},confirmButton={TextButton(onClick={clear=false;onClear()}){Text("Очистить")}},dismissButton={TextButton(onClick={clear=false}){Text("Отмена")}})
+    if(clear)AlertDialog(onDismissRequest={clear=false},title={Text("Очистить кэш?")},text={Text("Файлы для просмотра и кэш открытых писем будут удалены. Архив для поиска, черновики, Исходящие и сохранённые вами файлы останутся. Недавние и непрочитанные письма могут снова загрузиться в фоне.")},confirmButton={TextButton(onClick={clear=false;onClear()}){Text("Очистить")}},dismissButton={TextButton(onClick={clear=false}){Text("Отмена")}})
     SettingsPage("Хранение",onBack) {
+        Text("Почта для поиска",style=MaterialTheme.typography.titleLarge)
+        Text("Тексты писем сохраняются на телефоне. Вложения загружаются при открытии.",style=MaterialTheme.typography.bodyMedium)
+        ListItem(headlineContent={Text("Загружать историю по мобильной сети")},
+            supportingContent={Text(if(s.archive.mobile)"Разрешены Wi-Fi и мобильная сеть" else "Только по Wi-Fi")},
+            trailingContent={Switch(checked=s.archive.mobile,onCheckedChange=null)},
+            modifier=Modifier.fillMaxWidth().toggleable(value=s.archive.mobile,role=Role.Switch,onValueChange=onMobileArchive))
+        s.accounts.filter{it.enabled}.forEach{account->
+            val progress=s.archive.accounts[account.id]
+            val label=when{
+                progress==null -> "Ожидает загрузки"
+                progress.ready -> "Готово · писем: ${progress.saved}"
+                else -> "Сохранено ${progress.saved} из ${progress.total}"
+            }
+            Text("${account.name} · $label",style=MaterialTheme.typography.bodyMedium)
+        }
+        if(s.archive.error.isNotBlank())Text(s.archive.error,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+        HorizontalDivider()
         Text("Кэш: ${mb(s.storage.bytes)}",style=MaterialTheme.typography.titleLarge)
         Text("Тексты: ${mb(s.storage.bodyBytes)} · ${s.storage.cachedBodies} писем\nВложения для просмотра: ${mb(s.storage.attachmentBytes)}",style=MaterialTheme.typography.bodyMedium)
         Text("Предел кэша",style=MaterialTheme.typography.labelLarge)
@@ -208,6 +227,6 @@ import java.util.Locale
         }
         Text("60% отведено текстам, 40% — вложениям для просмотра. Недавно открытые файлы временно сохраняются сверх предела. Локальные черновики и файлы очереди хранятся отдельно и не удаляются автоматически.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedButton(onClick={clear=true},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Text("Очистить кэш")}
-        Text("Размер показывает содержимое кэша. База данных также хранит заголовки писем и служебные данные.",style=MaterialTheme.typography.bodySmall)
+        Text("Размер показывает содержимое кэша. Архив для поиска хранится отдельно и сохраняется при очистке кэша.",style=MaterialTheme.typography.bodySmall)
     }
 }

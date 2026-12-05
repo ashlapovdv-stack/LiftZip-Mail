@@ -12,8 +12,9 @@ internal data class LocalInboxCursor(val date: Long,val id: String)
 internal data class LocalInboxPage(val items: List<MailItem>,val next: LocalInboxCursor?)
 internal fun MailItem.inboxCursor()=LocalInboxCursor(date,id)
 
-class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", null, 4) {
+class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", null, 5) {
     init { setWriteAheadLoggingEnabled(true) }
+    internal val archive=MailArchive(this)
     private val searchBackfillLock=Any()
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
@@ -22,6 +23,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", nul
         createSyncTables(db)
         createPagingIndexes(db)
         MailSearch.create(db)
+        MailArchive.create(db)
     }
     private fun createSyncTables(db: SQLiteDatabase) {
         val hasPreview=db.rawQuery("PRAGMA table_info(messages)",null).use{c->var found=false;while(c.moveToNext())if(c.getString(c.getColumnIndexOrThrow("name"))=="preview")found=true;found}
@@ -66,6 +68,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", nul
             db.execSQL("ALTER TABLE messages ADD COLUMN search_pending INTEGER NOT NULL DEFAULT 1")
             MailSearch.create(db)
         }
+        if(oldVersion<5 && newVersion>=5)MailArchive.create(db)
     }
     private fun draftSource(row: JSONObject)=row.optString("sourceDraftId").takeIf{it.isNotBlank() && it!="null"}
 
@@ -134,6 +137,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", nul
             // UPDATE preserves the account row and its drafts/sent; REPLACE would cascade-delete them.
             require(db.update("accounts",ContentValues().apply{put("data",j.toString())},"id = ?",arrayOf(a.id))==1)
             if(resetInbox) {
+                db.delete("archive_accounts","account_id=?",arrayOf(a.id))
                 db.delete("messages","account_id = ? AND (folder IN (?, ?) OR folder LIKE ?)",arrayOf(a.id,"inbox","unread-cache","remote-%"))
                 db.delete("server_folders","account_id=?",arrayOf(a.id))
             }
@@ -211,6 +215,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "mail-v1.db", nul
         }
         if(db.update("messages",values,"id=?",arrayOf(full.id))==0)db.insertOrThrow("messages",null,values)
         MailSearch.put(db,full.id,row)
+        if(FolderRules.remote(full))archive.localFlags(full)
         return preview
     }
     @Synchronized fun removeMessage(id: String) { writableDatabase.delete("messages","id = ?",arrayOf(id)) }

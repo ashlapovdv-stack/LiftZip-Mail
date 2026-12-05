@@ -31,7 +31,19 @@ internal object MailSearch {
     private fun gram(text: String,offset: Int): Int =
         ((text[offset].code*65521 + text[offset+1].code)*65521 + text[offset+2].code) and 0xfffff
 
-    private fun tokens(text: String): String {
+    internal fun tokens(text: String): String {
+        if(text.length>8192) {
+            val present=java.util.BitSet()
+            for(offset in 0..text.length-3)present.set(gram(text,offset))
+            return buildString {
+                var token=present.nextSetBit(0)
+                while(token>=0){
+                    if(isNotEmpty())append(' ')
+                    append('g').append(token.toString(36))
+                    token=present.nextSetBit(token+1)
+                }
+            }
+        }
         val grams=mutableSetOf<Int>()
         for(offset in 0..text.length-3)grams+=gram(text,offset)
         return grams.joinToString(" "){ "g"+it.toString(36) }
@@ -79,15 +91,17 @@ internal object MailSearch {
         }finally{db.endTransaction()}
     }
 
+    internal fun queryGrams(terms: List<String>): String = terms.take(MAX_SQL_TERMS).asSequence().filter{it.length>=3}.flatMap{term->
+            val last=term.length-3
+            sequenceOf(0,last/2,last).distinct().map{gram(term,it)}
+        }.distinct().joinToString(" "){"g"+it.toString(36)}
+
     fun find(db: SQLiteDatabase,query: String,checkCancelled: ()->Unit): Set<String> {
         val terms=MailContent.searchTerms(query)
         if(terms.isEmpty())return emptySet()
         val sqlTerms=terms.take(MAX_SQL_TERMS)
         val extraTerms=terms.drop(MAX_SQL_TERMS)
-        val grams=sqlTerms.asSequence().filter{it.length>=3}.flatMap{term->
-            val last=term.length-3
-            sequenceOf(0,last/2,last).distinct().map{gram(term,it)}
-        }.distinct().joinToString(" "){"g"+it.toString(36)}
+        val grams=queryGrams(sqlTerms)
         val params=buildList {
             if(grams.isNotEmpty())add(grams)
             addAll(sqlTerms)

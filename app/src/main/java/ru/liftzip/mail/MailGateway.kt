@@ -388,9 +388,38 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
             ServerFolder(a.id,f.fullName,f.name,FolderRules.role(f.fullName,attrs))
         }
 
+    internal suspend fun archiveMailbox(account: MailAccount, password: String,
+        choose: suspend (List<ServerFolder>)->List<ServerFolder>,
+        visit: suspend (ServerFolder,ArchiveMailbox)->Unit, failed: (Exception)->Unit,
+        canVisit: ()->Boolean = { true }) = withContext(Dispatchers.IO) {
+        val reader=IdleConnection(sslSocketFactory ?: javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory)
+        val connection=session(account,watchFactory=reader.factory).getStore(if(account.imapStartTls)"imap" else "imaps")
+        try {
+            val folders=reader.call {
+                GoogleMailAuth.withCredential(context,account,password){connection.connect(account.imapHost,account.imapPort,account.username,it)}
+                listFolders(connection,account).sortedBy{it.role.ordinal}
+            }
+            for(target in choose(folders)) {
+                currentCoroutineContext().ensureActive()
+                if(!canVisit())break
+                try {
+                    val folder=reader.call{(connection.getFolder(target.path) as IMAPFolder).also{it.open(Folder.READ_ONLY)}}
+                    try {
+                        val validity=reader.call{folder.uidValidity}
+                        require(validity>0){"Сервер не сообщил версию папки."}
+                        visit(target,ArchiveMailbox(reader,folder,validity){message,uid->envelope(account,folder,message,target.role,uid)})
+                    }finally{reader.call{if(folder.isOpen)folder.close(false)}}
+                }catch(e: CancellationException){throw e}catch(e: Exception){failed(e);if(!connection.isConnected)break}
+            }
+        }finally {
+            reader.close()
+            withContext(NonCancellable+Dispatchers.IO){runCatching{connection.close()}}
+        }
+    }
+
     internal suspend fun searchMailbox(
         account: MailAccount, password: String, query: MailboxQuery, cached: List<MailItem>,
-        onPage: suspend (SearchFolderPage) -> Unit
+        archived: Map<String,ArchiveFolder> = emptyMap(), onPage: suspend (SearchFolderPage) -> Unit
     ): List<String> = withContext(Dispatchers.IO) {
         val terms = MailContent.searchTerms(query.text)
         if (terms.isEmpty()) return@withContext emptyList()
@@ -407,6 +436,7 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
             }
             for (target in folders) {
                 currentCoroutineContext().ensureActive()
+                if(archived[target.path]?.complete==true)continue
                 if (query.scope == MailFolder.UNREAD && target.role in setOf(FolderRole.DRAFTS, FolderRole.SENT, FolderRole.TRASH, FolderRole.JUNK)) continue
                 if (query.scope == MailFolder.STARRED && target.role in setOf(FolderRole.DRAFTS, FolderRole.TRASH)) continue
                 val page = try {
@@ -416,7 +446,18 @@ class MailGateway(private val context: Context,private val sslSocketFactory: jav
                         try {
                             val validity = folder.uidValidity
                             val known = byFolder[target.path].orEmpty().filter { it.validity == validity }.associateBy { it.uid }
-                            val matches = folder.doCommand { protocol -> searchUids(protocol, terms, query.scope) } as LongArray
+                            val coverage=archived[target.path]?.takeIf{it.validity==validity}
+                            val uidRange=coverage?.let {
+                                val next=folder.uidNext
+                                val includesNew=next<=0 || next>it.newest+1
+                                when {
+                                    it.missing>0 && includesNew -> "1:${it.missing},${it.newest+1}:*"
+                                    it.missing>0 -> "1:${it.missing}"
+                                    includesNew -> "${it.newest+1}:*"
+                                    else -> return@call SearchFolderPage(target,validity,emptyList(),false)
+                                }
+                            }
+                            val matches = folder.doCommand { protocol -> searchUids(protocol, terms, query.scope, uidRange) } as LongArray
                             matches.sortDescending()
                             val pageUids = matches.take(query.limit)
                             val missing = pageUids.filterNot(known::containsKey)

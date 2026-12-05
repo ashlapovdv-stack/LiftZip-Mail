@@ -31,6 +31,19 @@ class MailScreensDeviceTest {
         rule.waitForIdle()
     }
     private fun screenshot(name: String)=saveDeviceScreenshot(rule,name)
+    @Test fun archiveMobileSwitchTogglesFromWiFiOnlyAndShowsProgress() {
+        rule.setContent {
+            var mobile by remember { mutableStateOf(false) }
+            MailTheme { StorageSettingsScreen(state().copy(archive=ArchiveStatus(mobile,mapOf("a" to ArchiveProgress(3,8,false)))),
+                onBack={},onInspect={},onLimit={},onClear={},onMobileArchive={mobile=it}) }
+        }
+        val toggle=rule.onNodeWithText("Загружать историю по мобильной сети")
+        toggle.assertIsOff().performClick().assertIsOn()
+        rule.onNodeWithText("Разрешены Wi-Fi и мобильная сеть").assertExists()
+        toggle.performClick().assertIsOff()
+        rule.onNodeWithText("Сохранено 3 из 8",substring=true).assertExists()
+    }
+
     @Test fun sentPreviewAppearsAfterBackgroundContentAndSurvivesCacheTrimming() {
         val model=state()
         var message by mutableStateOf(model.messages.first().copy(

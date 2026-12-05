@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -71,6 +73,7 @@ class MailApplication : Application() {
             repository.load()
             scope.launchSafe { repository.indexSearch() }
             if(repository.snapshot.value.accounts.any{it.enabled}) {
+                ArchiveWorker.schedule(this@MailApplication)
                 MailWorker.schedule(this@MailApplication,"запуск процесса")
                 FolderWorker.enqueue(this@MailApplication)
                 StorageWorker.enqueue(this@MailApplication)
@@ -178,6 +181,7 @@ class MailRepository(private val context: Context) {
                     settings.edit().putBoolean("server-sync-initialized",true).apply();refresh(messages=state.value.messages)
                 }
                 state.value.messages.filter{it.localFolder=="drafts" && it.forwarding?.active==true}.forEach{ForwardWorker.enqueue(context,it.id)}
+                publishArchive()
                 loaded=true
             }finally{startup.value=null}
         }
@@ -216,7 +220,13 @@ class MailRepository(private val context: Context) {
     suspend fun watchInbox(a: MailAccount,onConnected: (Boolean)->Unit,onChanged: ()->Unit)=withContext(Dispatchers.IO) {
         gateway.watchInbox(a,vault.open(a.id,a.secret),onConnected,onChanged)
     }
-    suspend fun cachedMessage(id: String): MailItem?=withContext(Dispatchers.IO){db.message(id)?.let{it.copy(previewOnly=!it.contentCached)}}
+    private fun archiveText(item: MailItem): MailItem? {
+        if(!FolderRules.remote(item))return null
+        return db.archive.body(item)?.let{text->item.copy(body=text,previewOnly=false,contentCached=true)}
+    }
+    suspend fun cachedMessage(id: String): MailItem?=withContext(Dispatchers.IO){db.message(id)?.let{
+        if(it.contentCached)it else archiveText(it) ?: it.copy(previewOnly=true)
+    }}
     suspend fun message(id: String): MailItem?=withContext(Dispatchers.IO){coordinator.content(id){
         val cached=db.message(id)?:return@content null
         if(cached.contentCached && !MailContent.needsRenderUpdate(cached)){
@@ -239,7 +249,7 @@ class MailRepository(private val context: Context) {
                 val result=full.copy(searchOnly=now.searchOnly,unread=now.unread,starred=now.starred,localFolder=now.localFolder,answered=full.answered || now.answered,forwarded=full.forwarded || now.forwarded)
                 db.putMessage(result.copy(cachedAt=System.currentTimeMillis()));StorageWorker.enqueue(context);refresh(messages=state.value.messages.map{if(it.id==id)MailContent.preview(result)else it});result
             })?:error("Включите ящик в меню, чтобы загрузить текст письма.")
-        }catch(e: CancellationException){throw e}catch(e: Exception){if(cached.contentCached)cached else throw e}
+        }catch(e: CancellationException){throw e}catch(e: Exception){if(cached.contentCached)cached else archiveText(cached) ?: throw e}
     }}
     internal suspend fun localInboxPage(accountId: String?,after: LocalInboxCursor?,limit: Int): LocalInboxPage = withContext(Dispatchers.IO) {
         require(limit in 1 until Int.MAX_VALUE)
@@ -266,6 +276,182 @@ class MailRepository(private val context: Context) {
         val page=items.take(limit)
         return LocalInboxPage(page,if(items.size>limit)page.last().inboxCursor()else null)
     }
+    private val archiveMutex=Mutex()
+    private val archiveState=MutableStateFlow(ArchiveStatus(mobile=ArchiveNetwork.mobile(context)))
+    val archiveStatus=archiveState.asStateFlow()
+
+    private fun publishArchive(error: String=archiveState.value.error) {
+        val progress=db.archive.progress()
+        archiveState.update{it.copy(mobile=ArchiveNetwork.mobile(context),accounts=progress,revision=it.revision+1,error=error)}
+    }
+
+    suspend fun allowMobileArchive(allow: Boolean)=withContext(Dispatchers.IO) {
+        settings.edit().putBoolean(ArchiveNetwork.MOBILE,allow).apply()
+        archiveState.update{it.copy(mobile=allow)}
+        ArchiveWorker.schedule(context,replace=true)
+    }
+
+    private fun changedArchiveFolders(account: String, coverage: ArchiveCoverage): Set<String> {
+        val result=mutableSetOf<String>()
+        val snap=state.value
+        for(f in snap.folders) if(f.accountId==account) {
+            val old=coverage.folders[f.path]
+            if(old==null || f.validity>0 && old.validity!=f.validity)result.add(f.path)
+        }
+        for(m in snap.messages) if(m.accountId==account && FolderRules.remote(m) && !m.pendingDelete) {
+            val old=coverage.folders[m.remoteFolder]
+            if(old!=null && m.validity==old.validity && m.uid>old.newest)result.add(m.remoteFolder)
+        }
+        return result
+    }
+
+    internal suspend fun archiveComplete(account: String): Boolean=withContext(Dispatchers.IO) {
+        val coverage=db.archive.coverage(account)
+        coverage.complete && changedArchiveFolders(account,coverage).isEmpty()
+    }
+
+    internal suspend fun localSearch(request: MailboxQuery): ArchiveHitPage=withContext(Dispatchers.IO) {
+        val coroutine=currentCoroutineContext()
+        val normal=db.search(request.text){coroutine.ensureActive()}
+        coordinator.data {
+            val accounts=state.value.accounts.filter{it.enabled && (request.accountId==null || it.id==request.accountId)}.mapTo(hashSetOf()){it.id}
+            val hits=db.archive.find(request,accounts){coroutine.ensureActive()}
+            val existing=state.value.messages.asSequence().filter{it.accountId in accounts && FolderRules.remote(it)}
+                .associateBy{FolderRules.id(it.accountId,it.remoteFolder,it.validity,it.uid)}
+            val ids=normal.toMutableSet()
+            val added=mutableListOf<MailItem>()
+            for(hit in hits.take(request.limit)) {
+                val known=existing[hit.id]
+                ids.add(known?.id ?: hit.id)
+                if(known==null)added.add(hit)
+            }
+            if(added.isNotEmpty()){
+                db.putMessages(added)
+                refresh(messages=state.value.messages+added.map(MailContent::preview))
+            }
+            ArchiveHitPage(ids,hits.size>request.limit)
+        }
+    }
+
+    /** Each immutable body is committed separately. A stopped worker resumes from the newest
+     * remaining UID. Rotate folders and accounts so a large inbox cannot starve smaller ones. */
+    internal suspend fun syncSearchArchive(): ArchiveWork=withContext(Dispatchers.IO){archiveMutex.withLock {
+        val deadline=android.os.SystemClock.elapsedRealtime()+120_000
+        var failed=false
+        var issue=""
+        fun checkNetwork(){if(!ArchiveNetwork.allowed(context))throw CancellationException("Ожидание разрешённой сети")}
+        fun removeFromSnapshot(ids: Set<String>) {
+            if(ids.isNotEmpty())refresh(messages=state.value.messages.filterNot{it.id in ids})
+        }
+        val result=withTimeoutOrNull(145_000) {
+            do {
+                var remaining=false
+                var advanced=false
+                val accounts=state.value.accounts.filter{it.enabled}
+                val last=settings.getString("archive-last-account",null)
+                val start=(accounts.indexOfFirst{it.id==last}+1).takeIf{it<accounts.size}?:0
+                for(account in accounts.drop(start)+accounts.take(start)) {
+                    if(android.os.SystemClock.elapsedRealtime()>=deadline)return@withTimeoutOrNull ArchiveWork.MORE
+                    checkNetwork()
+                    val id=account.id
+                    val version=coordinator.data{coordinator.version(id)}
+                    val now=System.currentTimeMillis()
+                    val old=db.archive.coverage(id)
+                    val changed=changedArchiveFolders(id,old)
+                    val due=now-db.archive.listedAt(id)>=FolderRules.DISCOVERY_MAX_AGE_MS
+                    if(old.complete && !due && changed.isEmpty())continue
+                    fun current()=coordinator.version(id)==version && state.value.accounts.any{it==account && it.enabled}
+                    settings.edit().putString("archive-last-account",id).apply()
+                    fun problem(e: Exception){failed=true;issue=friendlyError(e)}
+                    try {
+                        gateway.archiveMailbox(account,vault.open(id,account.secret),choose={ folders ->
+                            coordinator.data {
+                                if(!current())return@data emptyList()
+                                removeFromSnapshot(db.archive.discover(id,folders,now))
+                                val turns=db.archive.turns(id)
+                                folders.filter{f->
+                                    val cf=old.folders[f.path]
+                                    cf==null || !cf.complete || f.path in changed || now-cf.checked>=FolderRules.DISCOVERY_MAX_AGE_MS
+                                }.sortedBy{turns[it.path]?:0L}
+                            }
+                        },visit={f,remote->
+                            checkNetwork()
+                            val cf=old.folders[f.path]
+                            val active=coordinator.data{if(current()){db.archive.served(f,System.currentTimeMillis());true}else false}
+                            if(active && android.os.SystemClock.elapsedRealtime()<deadline) {
+                                if(cf==null || cf.validity!=remote.validity || f.path in changed || now-cf.checked>=FolderRules.DISCOVERY_MAX_AGE_MS){
+                                    val previousFlags=coordinator.data{flagVersions.toMap()}
+                                    val flags=remote.inventory()
+                                    advanced=true
+                                    coordinator.data { if(current()) {
+                                        removeFromSnapshot(db.archive.inventory(f,remote.validity,flags,System.currentTimeMillis()))
+                                        val byUid=flags.associateBy{it.uid}
+                                        val pending=ActionRules.protectedIds(db.actions())
+                                        val updates=state.value.messages.mapNotNull{m->
+                                            if(m.accountId!=id || m.remoteFolder!=f.path || m.validity!=remote.validity || m.pendingDelete)return@mapNotNull null
+                                            val remoteFlags=byUid[m.uid]?:return@mapNotNull null
+                                            if(m.id in pending || flagVersions[m.id]!=previousFlags[m.id]) {
+                                                db.archive.localFlags(m)
+                                                null
+                                            }else if(m.unread!=remoteFlags.unread || m.starred!=remoteFlags.starred)
+                                                m.copy(unread=remoteFlags.unread,starred=remoteFlags.starred)
+                                            else null
+                                        }.associateBy{it.id}
+                                        if(updates.isNotEmpty()){
+                                            db.putMessages(updates.values.toList())
+                                            refresh(messages=state.value.messages.map{updates[it.id] ?: it})
+                                        }
+                                    } }
+                                }
+                                val candidates=db.archive.next(f,remote.validity,16,System.currentTimeMillis())
+                                if(candidates.isNotEmpty())advanced=true
+                                val uids=candidates.filterNot{uid->
+                                    coordinator.data{
+                                        if(!current())return@data true
+                                        val key=FolderRules.id(id,f.path,remote.validity,uid)
+                                        val known=state.value.messages.find{it.id==key || it.accountId==id && it.remoteFolder==f.path && it.validity==remote.validity && it.uid==uid}
+                                        val full=known?.takeIf{it.contentCached}?.let{db.message(it.id)}
+                                        if(full==null || full.contentVersion<MailContent.FORMAT_VERSION || full.body.contains("[Показана часть длинного письма]"))false
+                                        else{db.archive.save(full.copy(id=key));true}
+                                    }
+                                }
+                                if(uids.isNotEmpty()) {
+                                    val messages=remote.headers(uids)
+                                    for(uid in uids) {
+                                        val owner=currentCoroutineContext()
+                                        owner.ensureActive();checkNetwork()
+                                        if(android.os.SystemClock.elapsedRealtime()>=deadline)break
+                                        val message=messages[uid]
+                                        val key=FolderRules.id(id,f.path,remote.validity,uid)
+                                        try {
+                                            if(message==null){
+                                                // A UID can disappear between the inventory and FETCH.
+                                                coordinator.data{if(current())removeFromSnapshot(db.archive.gone(key))}
+                                            }else{
+                                                val item=remote.read(uid,message){owner.ensureActive()}
+                                                coordinator.data{if(current())db.archive.save(item)}
+                                            }
+                                        }catch(e: CancellationException){throw e}catch(e: Exception){
+                                            problem(e)
+                                            coordinator.data{if(current())db.archive.defer(key,System.currentTimeMillis()+15*60_000)}
+                                        }
+                                    }
+                                }
+                            }
+                            publishArchive(issue)
+                        },failed=::problem,canVisit={android.os.SystemClock.elapsedRealtime()<deadline})
+                        if(!db.archive.coverage(id).complete && currentCoroutineContext().isActive)remaining=true
+                    }catch(e: CancellationException){throw e}catch(e: Exception){problem(e)}
+                }
+                publishArchive(issue)
+                if(!remaining)return@withTimeoutOrNull if(failed)ArchiveWork.RETRY else ArchiveWork.DONE
+                if(failed || !advanced)return@withTimeoutOrNull ArchiveWork.RETRY
+            }while(android.os.SystemClock.elapsedRealtime()<deadline)
+            ArchiveWork.MORE
+        }
+        result ?: ArchiveWork.MORE
+    }}
+
     internal suspend fun indexSearch()=withContext(Dispatchers.IO){
         val coroutine=currentCoroutineContext()
         while(db.indexSearchBatch{coroutine.ensureActive()})yield()
@@ -280,8 +466,12 @@ class MailRepository(private val context: Context) {
             if (state.value.accounts.none { it == account && it.enabled }) return@data null
             coordinator.version(account.id) to state.value.messages.filter { it.accountId == account.id }
         } ?: return@withContext emptyList()
+        val archive=db.archive.coverage(account.id)
+        val changed=changedArchiveFolders(account.id,archive)
+        if(archive.complete && changed.isEmpty())return@withContext emptyList()
+        val covered=archive.folders.mapValues{(path,folder)->if(path in changed)folder.copy(checked=0) else folder}
         val existing = captured.second.mapTo(hashSetOf()) { it.id }
-        gateway.searchMailbox(account, vault.open(account.id, account.secret), query, captured.second) { page ->
+        gateway.searchMailbox(account, vault.open(account.id, account.secret), query, captured.second,covered) { page ->
             currentCoroutineContext().ensureActive()
             val ids = coordinator.data {
                 if (coordinator.version(account.id) != captured.first || state.value.accounts.none { it == account && it.enabled }) {
@@ -317,6 +507,7 @@ class MailRepository(private val context: Context) {
         runInterruptible{gateway.verify(account,password)}
         coordinator.data{validate();db.putAccount(account.copy(secret=vault.seal(account.id,password),colorSlot=AccountColorSlots.next(db.accounts().map{it.colorSlot})));refresh()}
         FolderWorker.enqueue(context)
+        ArchiveWorker.schedule(context)
     }
     suspend fun editAccount(account: MailAccount,password: String)=withContext(Dispatchers.IO) {
         val (old,version)=coordinator.data {
@@ -340,7 +531,7 @@ class MailRepository(private val context: Context) {
             if(reset && old.id in history.accountIds && history.active)writeHistory(history.copy(status="paused",error="Настройки ящика изменены. Продолжите загрузку истории."))
             refresh()
         }
-        wakeActions();FolderWorker.enqueue(context)
+        wakeActions();FolderWorker.enqueue(context);ArchiveWorker.schedule(context)
     }
     suspend fun removeAccount(id: String)=withContext(Dispatchers.IO){coordinator.data{
         val outgoing=db.messages().filter{it.accountId==id}.flatMap{it.outgoing}.map{it.uri}.toSet()
@@ -365,7 +556,7 @@ class MailRepository(private val context: Context) {
         }
         if(enabled)db.actions().filter{it.accountId==id && it.status=="pending"}.forEach{db.putAction(it.copy(nextAttempt=0))}
         refresh(messages=state.value.messages)
-        if(enabled)wakeActions()
+        if(enabled){wakeActions();ArchiveWorker.schedule(context)}
     }}
     suspend fun setDefaultAccount(id: String?)=withContext(Dispatchers.IO){coordinator.data{
         require(id==null || db.accounts().any{it.id==id}){"Ящик не найден."}
@@ -1137,7 +1328,7 @@ class MailRepository(private val context: Context) {
         cc=composer?.cc?:cc,bcc=composer?.bcc?:bcc,quote=composer?.quote,quoteIncluded=composer?.quoteIncluded?:true,bodyHtml=composer?.bodyHtml)
     suspend fun networkAvailable() {
         coordinator.data{refresh(messages=state.value.messages)}
-        if(snapshot.value.accounts.any{it.enabled}){wakeActions();requestBodyWarmup()}
+        if(snapshot.value.accounts.any{it.enabled}){wakeActions();requestBodyWarmup();ArchiveWorker.enqueue(context)}
     }
     suspend fun nextActionDelay(): Long?=withContext(Dispatchers.IO){coordinator.data{
         val accounts=db.accounts().filter{it.enabled}.map{it.id}.toSet()
