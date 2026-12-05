@@ -14,13 +14,14 @@ internal data class SearchFolderPage(
 )
 
 /** UID SEARCH keeps the matches stable across expunges. Send operands through Angus's IMAP encoder. */
-internal fun searchUids(protocol: IMAPProtocol, terms: List<String>, scope: MailFolder = MailFolder.INBOX): LongArray {
+internal fun searchUids(protocol: IMAPProtocol, terms: List<String>, scope: MailFolder = MailFolder.INBOX, uidRange: String? = null): LongArray {
     require(terms.isNotEmpty() && terms.none(String::isBlank))
     val args = Argument()
     if (!protocol.supportsUtf8() && terms.any { word -> word.any { it.code > 127 } }) {
         args.writeAtom("CHARSET").writeAtom("UTF-8")
     }
     args.writeAtom("UNDELETED")
+    if(uidRange!=null)args.writeAtom("UID").writeAtom(uidRange)
     when (scope) {
         MailFolder.UNREAD -> args.writeAtom("UNSEEN")
         MailFolder.STARRED -> args.writeAtom("FLAGGED")

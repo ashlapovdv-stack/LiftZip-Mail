@@ -1,0 +1,208 @@
+package ru.liftzip.mail
+
+import android.database.sqlite.SQLiteDatabase
+import org.json.JSONObject
+
+internal data class ArchiveUid(val uid: Long, val unread: Boolean, val starred: Boolean)
+internal data class ArchiveFolder(val validity: Long, val checked: Long, val missing: Long, val newest: Long) {
+    val complete get() = validity > 0 && checked > 0 && missing == 0L
+}
+internal data class ArchiveCoverage(val discovered: Boolean, val folders: Map<String,ArchiveFolder>) {
+    val complete get() = discovered && folders.values.all { it.complete }
+}
+data class ArchiveProgress(val saved: Int, val total: Int, val ready: Boolean)
+data class ArchiveStatus(val mobile: Boolean = false, val accounts: Map<String,ArchiveProgress> = emptyMap(),
+    val revision: Long = 0, val error: String = "")
+internal data class ArchiveHitPage(val ids: Set<String>, val more: Boolean)
+
+/** The archive owns server identities and searchable text. Reader-cache eviction and list paging
+ * do not affect it. Only the headers of actual search hits enter the normal mail list. */
+internal class MailArchive(private val store: LocalStore) {
+    companion object {
+        fun create(db: SQLiteDatabase) {
+            db.execSQL("CREATE TABLE archive_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, listed INTEGER NOT NULL)")
+            db.execSQL("""CREATE TABLE archive_folders(account_id TEXT NOT NULL REFERENCES archive_accounts(account_id) ON DELETE CASCADE,
+                path TEXT NOT NULL, validity INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0, served INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(account_id,path))""")
+            db.execSQL("""CREATE TABLE archive_entries(docid INTEGER PRIMARY KEY, account_id TEXT NOT NULL, path TEXT NOT NULL,
+                uid INTEGER NOT NULL, message_id TEXT NOT NULL UNIQUE, unread INTEGER NOT NULL, starred INTEGER NOT NULL,
+                header TEXT, date INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(account_id,path,uid), FOREIGN KEY(account_id,path) REFERENCES archive_folders(account_id,path) ON DELETE CASCADE)""")
+            db.execSQL("CREATE INDEX archive_pending ON archive_entries(account_id,path,uid DESC) WHERE header IS NULL")
+            db.execSQL("CREATE VIRTUAL TABLE archive_text USING fts4(grams,searchable,body,notindexed=searchable,notindexed=body,matchinfo=fts3)")
+            db.execSQL("""CREATE TRIGGER archive_delete AFTER DELETE ON archive_entries BEGIN
+                DELETE FROM archive_text WHERE docid=old.docid;
+                DELETE FROM messages WHERE id=old.message_id AND (folder IN ('inbox','unread-cache') OR folder LIKE 'remote-%');
+                END""")
+        }
+    }
+
+    private fun <T> write(block: (SQLiteDatabase)->T): T {
+        val db=store.writableDatabase
+        db.beginTransactionNonExclusive()
+        try { val result=block(db); db.setTransactionSuccessful(); return result } finally { db.endTransaction() }
+    }
+
+    private fun storedIds(db: SQLiteDatabase, where: String, args: Array<String>): Set<String> =
+        db.rawQuery("SELECT m.id FROM messages m JOIN archive_entries e ON e.message_id=m.id WHERE "+where,args).use {
+            buildSet { while(it.moveToNext())add(it.getString(0)) }
+        }
+
+    fun listedAt(account: String): Long=store.readableDatabase.rawQuery("SELECT listed FROM archive_accounts WHERE account_id=?",arrayOf(account)).use {
+        if(it.moveToFirst())it.getLong(0) else 0L
+    }
+
+    fun discover(account: String, folders: List<ServerFolder>, now: Long) = write { db ->
+        db.execSQL("INSERT OR IGNORE INTO archive_accounts VALUES(?,?)",arrayOf(account,now))
+        db.execSQL("UPDATE archive_accounts SET listed=? WHERE account_id=?",arrayOf(now,account))
+        val paths=folders.mapTo(hashSetOf()){it.path}
+        val previous=db.rawQuery("SELECT path FROM archive_folders WHERE account_id=?",arrayOf(account)).use {
+            buildList { while(it.moveToNext()) add(it.getString(0)) }
+        }
+        val removed=mutableSetOf<String>()
+        for(path in previous) if(path !in paths) {
+            val args=arrayOf(account,path)
+            removed+=storedIds(db,"e.account_id=? AND e.path=?",args)
+            db.delete("archive_folders","account_id=? AND path=?",args)
+        }
+        for(path in paths) db.execSQL("INSERT OR IGNORE INTO archive_folders(account_id,path) VALUES(?,?)",arrayOf(account,path))
+        removed
+    }
+
+    /** Reconcile rows only after one successful, complete UID/FLAGS response. */
+    fun inventory(folder: ServerFolder, validity: Long, flags: List<ArchiveUid>, now: Long) = write { db ->
+        require(validity>0)
+        val args=arrayOf(folder.accountId,folder.path)
+        val old=db.rawQuery("SELECT validity FROM archive_folders WHERE account_id=? AND path=?",args).use {
+            if(!it.moveToFirst())return@write emptySet<String>()
+            it.getLong(0)
+        }
+        val removed=mutableSetOf<String>()
+        if(old!=validity) removed+=storedIds(db,"e.account_id=? AND e.path=?",args)
+        if(old!=validity) db.delete("archive_entries","account_id=? AND path=?",args)
+        db.execSQL("CREATE TEMP TABLE IF NOT EXISTS archive_inventory(uid INTEGER PRIMARY KEY,unread INTEGER NOT NULL,starred INTEGER NOT NULL)")
+        db.execSQL("DELETE FROM archive_inventory")
+        db.compileStatement("INSERT OR REPLACE INTO archive_inventory VALUES(?,?,?)").use { insert ->
+            for(flag in flags) {
+                insert.bindLong(1,flag.uid); insert.bindLong(2,if(flag.unread)1 else 0)
+                insert.bindLong(3,if(flag.starred)1 else 0); insert.executeInsert()
+            }
+        }
+        removed+=storedIds(db,"e.account_id=? AND e.path=? AND e.uid NOT IN (SELECT uid FROM archive_inventory)",args)
+        db.execSQL("DELETE FROM archive_entries WHERE account_id=? AND path=? AND uid NOT IN (SELECT uid FROM archive_inventory)",args)
+        val prefix=FolderRules.id(folder.accountId,folder.path,validity,0).dropLast(1)
+        db.execSQL("""INSERT OR IGNORE INTO archive_entries(account_id,path,uid,message_id,unread,starred)
+            SELECT ?,?,uid,? || uid,unread,starred FROM archive_inventory""",arrayOf(folder.accountId,folder.path,prefix))
+        db.execSQL("""UPDATE archive_entries SET unread=(SELECT i.unread FROM archive_inventory i WHERE i.uid=archive_entries.uid),
+            starred=(SELECT i.starred FROM archive_inventory i WHERE i.uid=archive_entries.uid)
+            WHERE account_id=? AND path=? AND EXISTS(SELECT 1 FROM archive_inventory i WHERE i.uid=archive_entries.uid
+            AND (i.unread!=archive_entries.unread OR i.starred!=archive_entries.starred))""",args)
+        db.execSQL("UPDATE archive_folders SET validity=?,checked=? WHERE account_id=? AND path=?",arrayOf(validity,now,folder.accountId,folder.path))
+        db.execSQL("DELETE FROM archive_inventory")
+        removed
+    }
+
+    fun next(folder: ServerFolder, validity: Long, limit: Int, now: Long): List<Long> =
+        store.readableDatabase.rawQuery("""SELECT e.uid FROM archive_entries e JOIN archive_folders f USING(account_id,path)
+            WHERE e.account_id=? AND e.path=? AND f.validity=? AND e.header IS NULL AND retry_at<=?
+            ORDER BY e.uid DESC LIMIT ?""",arrayOf(folder.accountId,folder.path,validity.toString(),now.toString(),limit.toString())).use {
+            buildList { while(it.moveToNext())add(it.getLong(0)) }
+        }
+
+    fun served(folder: ServerFolder, now: Long) {
+        store.writableDatabase.execSQL("UPDATE archive_folders SET served=? WHERE account_id=? AND path=?",arrayOf(now,folder.accountId,folder.path))
+    }
+    fun turns(account: String): Map<String,Long> = store.readableDatabase.rawQuery(
+        "SELECT path,served FROM archive_folders WHERE account_id=?",arrayOf(account)).use { c ->
+        buildMap { while(c.moveToNext())put(c.getString(0),c.getLong(1)) }
+    }
+
+    fun gone(id: String){store.writableDatabase.delete("archive_entries","message_id=?",arrayOf(id))}
+
+    fun defer(id: String, until: Long) {
+        store.writableDatabase.execSQL("UPDATE archive_entries SET retry_at=? WHERE message_id=? AND header IS NULL",arrayOf(until,id))
+    }
+
+    fun save(message: MailItem) {
+        val header=store.encodeMessage(MailContent.preview(message).copy(contentCached=false,previewOnly=false,searchOnly=true))
+        val searchable=MailContent.searchText(HeaderText.decode(message.sender),message.senderEmail,
+            HeaderText.decode(message.subject),message.body,HeaderText.recipients(message.recipients),HeaderText.recipients(message.cc),message.bcc)
+        val grams=MailSearch.tokens(searchable)
+        write { db ->
+            val id=db.rawQuery("SELECT docid FROM archive_entries WHERE message_id=? AND header IS NULL",arrayOf(message.id)).use {
+                if(!it.moveToFirst()) return@write
+                it.getLong(0)
+            }
+            db.execSQL("INSERT INTO archive_text(docid,grams,searchable,body) VALUES(?,?,?,?)",arrayOf(id,grams,searchable,message.body))
+            db.execSQL("UPDATE archive_entries SET header=?,date=?,retry_at=0 WHERE docid=?",arrayOf(header.toString(),message.date,id))
+        }
+    }
+
+    fun coverage(account: String): ArchiveCoverage {
+        val db=store.readableDatabase
+        val exists=db.rawQuery("SELECT 1 FROM archive_accounts WHERE account_id=?",arrayOf(account)).use{it.moveToFirst()}
+        val folders=db.rawQuery("""SELECT f.path,f.validity,f.checked,
+            COALESCE((SELECT MAX(e.uid) FROM archive_entries e WHERE e.account_id=f.account_id AND e.path=f.path AND e.header IS NULL),0),
+            COALESCE((SELECT MAX(e.uid) FROM archive_entries e WHERE e.account_id=f.account_id AND e.path=f.path),0)
+            FROM archive_folders f WHERE f.account_id=?""",arrayOf(account)).use { c -> buildMap {
+                while(c.moveToNext())put(c.getString(0),ArchiveFolder(c.getLong(1),c.getLong(2),c.getLong(3),c.getLong(4)))
+            } }
+        return ArchiveCoverage(exists,folders)
+    }
+
+    fun progress(): Map<String,ArchiveProgress> = store.readableDatabase.rawQuery("""SELECT a.account_id,COUNT(e.header),COUNT(e.uid),
+        NOT EXISTS(SELECT 1 FROM archive_folders f WHERE f.account_id=a.account_id AND f.validity=0)
+        FROM archive_accounts a LEFT JOIN archive_entries e ON e.account_id=a.account_id GROUP BY a.account_id""",null).use { c ->
+        buildMap { while(c.moveToNext())put(c.getString(0),ArchiveProgress(c.getInt(1),c.getInt(2),c.getInt(3)!=0 && c.getInt(1)==c.getInt(2))) }
+    }
+
+    fun find(query: MailboxQuery, accounts: Set<String>, check: ()->Unit): List<MailItem> {
+        val terms=MailContent.searchTerms(query.text)
+        if(accounts.isEmpty() || terms.isEmpty())return emptyList()
+        val grams=MailSearch.queryGrams(terms)
+        val args=mutableListOf<String>()
+        val where=buildList {
+            add("e.account_id IN ("+accounts.joinToString(","){"?"}+")"); args.addAll(accounts)
+            if(grams.isNotEmpty()){add("archive_text MATCH ?");args.add(grams)}
+            // Bind all terms, using groups to keep the depth below SQLite's expression limit.
+            terms.chunked(32).forEach { group ->
+                add(group.joinToString(" AND ","(",")"){"instr(t.searchable,?)>0"}); args.addAll(group)
+            }
+            when(query.scope) {
+                MailFolder.UNREAD -> add("e.unread=1")
+                MailFolder.STARRED -> add("e.starred=1")
+                else -> Unit
+            }
+        }.joinToString(" AND ")
+        val sql="""SELECT e.header,e.unread,e.starred FROM archive_text t JOIN archive_entries e ON e.docid=t.docid
+            WHERE $where ORDER BY e.date DESC,e.docid DESC"""
+        return store.readableDatabase.rawQuery(sql,args.toTypedArray()).use { c -> buildList {
+            while(size<=query.limit && c.moveToNext()){
+                check()
+                val item=store.decodeMessage(JSONObject(c.getString(0))).copy(unread=c.getInt(1)!=0,starred=c.getInt(2)!=0)
+                if(query.scope.includesStatus(item))add(item)
+            }
+        } }
+    }
+
+    fun body(item: MailItem): String? {
+        val key=FolderRules.id(item.accountId,item.remoteFolder,item.validity,item.uid)
+        // A large text can exceed Android's CursorWindow. Read bounded slices by SQLite character offset.
+        val db=store.readableDatabase
+        val size=32*1024
+        var offset=1
+        return buildString {
+            while(true) {
+                val part=db.rawQuery("""SELECT substr(t.body,?,?),length(substr(t.body,?,?)) FROM archive_entries e
+                    JOIN archive_text t ON t.docid=e.docid WHERE e.message_id=?""",
+                    arrayOf(offset.toString(),size.toString(),offset.toString(),size.toString(),key)).use {
+                    if(!it.moveToFirst())return null
+                    it.getString(0) to it.getInt(1)
+                }
+                append(part.first)
+                if(part.second<size)break
+                offset+=size
+            }
+        }
+    }
+}

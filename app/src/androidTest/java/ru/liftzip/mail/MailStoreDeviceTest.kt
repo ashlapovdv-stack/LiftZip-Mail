@@ -35,6 +35,41 @@ class MailStoreDeviceTest {
     }
     private fun account()=MailAccount(id="a",name="Test",email="a@example.com",provider=Provider.CUSTOM,imapHost="imap.example.com",smtpHost="smtp.example.com",enabled=false)
     private fun message(account: String="a")=MailItem("m",account,sender="S",senderEmail="s@example.com",recipients="r@example.com",subject="Test",body="Keep this complete body",date=1,localFolder="drafts")
+    @Test fun offlineArchiveResumesNewestFirstAndTracksMailboxChanges() {
+        val c=context()
+        val f=ServerFolder("a","Sent","Sent",FolderRole.SENT)
+        val query=MailboxQuery("СЧ-957", "a")
+        val item=message().copy(id=FolderRules.id("a","Sent",7,12),uid=12,validity=7,
+            localFolder="remote-sent",remoteFolder="Sent",body="Цена по сч-957 указана внутри письма")
+        LocalStore(c).use { db ->
+            db.putAccount(account())
+            db.putAccount(account().copy(id="other"))
+            db.archive.discover("a", listOf(f), 1)
+            db.archive.inventory(f,7,listOf(ArchiveUid(10,false,false),ArchiveUid(12,true,false)),2)
+            assertEquals(listOf(12L,10L),db.archive.next(f,7,10,3))
+            db.archive.save(item)
+            assertTrue(db.messages().isEmpty())
+            assertTrue(db.archive.find(query,setOf("other")) {}.isEmpty())
+            assertEquals(10L,db.archive.coverage("a").folders.getValue("Sent").missing)
+        }
+        LocalStore(c).use { db ->
+            val hit=db.archive.find(query,setOf("a")) {}.single()
+            assertEquals(item.id,hit.id)
+            assertEquals(item.body,db.archive.body(hit))
+            assertEquals(listOf(10L),db.archive.next(f,7,10,4))
+            db.archive.inventory(f,7,listOf(ArchiveUid(12,false,true)),5)
+            assertTrue(db.archive.coverage("a").complete)
+            assertTrue(db.archive.find(query.copy(scope=MailFolder.STARRED),setOf("a")) {}.single().starred)
+            db.archive.inventory(f,8,listOf(ArchiveUid(12,true,false)),6)
+            assertNull(db.archive.body(hit))
+            assertTrue(db.archive.find(query,setOf("a")) {}.isEmpty())
+            db.archive.save(item) // Late result from the previous UIDVALIDITY.
+            assertFalse(db.archive.coverage("a").complete)
+            db.removeAccount("a")
+            assertFalse(db.archive.coverage("a").discovered)
+        }
+    }
+
     @Test fun startupPublishesIndexedInboxBeforeTheCompleteSnapshot(): Unit = runBlocking {
         val c=context()
         try {
@@ -340,7 +375,7 @@ class MailStoreDeviceTest {
                 } finally {legacy.endTransaction()}
                 legacy.version=3
             }
-            assertEquals(4,db.readableDatabase.version)
+            assertEquals(5,db.readableDatabase.version)
             val query="p-401 ТАКТОР-дэ supplier@"
             val before=List(5){measuredSearch(query)}.sortedBy{it.third}[2]
             assertEquals(setOf(target.id),before.first)
@@ -407,7 +442,7 @@ class MailStoreDeviceTest {
             val m=message().copy(body="Complete old body. "+"long text ".repeat(100))
             legacy.execSQL("INSERT INTO messages VALUES(?,?,?,?)",arrayOf(m.id,m.accountId,m.localFolder,helper.encodeMessage(m).toString()))
             legacy.version=1;legacy.close()
-            assertEquals(4,helper.readableDatabase.version)
+            assertEquals(5,helper.readableDatabase.version)
             assertEquals("encrypted-old-secret",helper.accounts().single().secret)
             assertEquals(m.body,helper.message(m.id)?.body)
             assertTrue(helper.messages().single().body.length<=MailContent.PREVIEW_LENGTH)
