@@ -16,7 +16,7 @@ internal object ArchivePriority {
 
     private class Preempted : CancellationException("Проверка и отправка почты имеют приоритет")
 
-    inline fun <T> foreground(block: () -> T): T {
+    suspend fun <T> foreground(block: suspend () -> T): T {
         val active = synchronized(lock) {
             foregroundRequests.value++
             downloads.toList()
