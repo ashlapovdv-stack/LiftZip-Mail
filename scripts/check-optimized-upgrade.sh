@@ -106,17 +106,37 @@ fi
 adb shell am force-stop "$package"
 copy_history_files "$fixture/upgraded"
 python3 scripts/upgrade-history-fixture.py verify "$fixture/upgraded"
-echo "Verified archived body, pending UID, flags, disabled account, paused selection, mobile policy and theme." >> "$report"
-echo "Signed release upgrade from build $previous_code to $code retained app data and launched." >> "$report"
+echo "Verified archived body, pending UID, flags, disabled account, paused selection, mobile policy and theme." | tee -a "$report"
+echo "Signed release upgrade from build $previous_code to $code retained app data and launched." | tee -a "$report"
 
 apksigner=$(find "${ANDROID_HOME:?}/build-tools" -name apksigner -type f | sort -V | tail -1)
-certificate() {
-    "$apksigner" verify --print-certs "$1" |
-        sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+verify_signature() {
+    if ! "$apksigner" verify --verbose --print-certs --print-certs-pem "$1" > "$2"; then
+        cat "$2" >&2
+        echo "apksigner verification failed for $1." >&2
+        return 1
+    fi
 }
-prior_certificate=$(certificate "$previous")
-current_certificate=$(certificate "$optimized")
-test -n "$current_certificate"
-test "$prior_certificate" = "$current_certificate"
-echo "Certificate SHA-256 $current_certificate" >> "$report"
-sha256sum "$optimized" >> "$report"
+verify_signature "$previous" "$fixture/previous.certs"
+verify_signature "$optimized" "$fixture/current.certs"
+python3 - "$fixture/previous.certs" "$fixture/current.certs" <<'PY' | tee -a "$report"
+import hashlib
+import re
+import ssl
+import sys
+from pathlib import Path
+
+def digest(path):
+    pem = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
+                     Path(path).read_text(), flags=re.DOTALL)
+    fingerprints = {hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest() for cert in pem}
+    if len(fingerprints) != 1:
+        raise SystemExit(f"Expected one distinct verified signing certificate in {path}, found {len(fingerprints)}")
+    return fingerprints.pop()
+
+previous, current = (digest(path) for path in sys.argv[1:])
+print(f"Previous certificate SHA-256 {previous}\nCertificate SHA-256 {current}")
+if previous != current:
+    raise SystemExit("Signing certificate changed")
+PY
+sha256sum "$optimized" | tee -a "$report"

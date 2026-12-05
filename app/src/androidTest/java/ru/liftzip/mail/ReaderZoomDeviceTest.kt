@@ -413,16 +413,22 @@ class ReaderZoomDeviceTest {
         val view=loaded()
         rule.waitUntil(15_000){rule.onAllNodesWithText("Подготавливаем письмо…").fetchSemanticsNodes().isEmpty()}
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
-        // The control follows a 100,000-pixel spacer; Chromium can omit offscreen
-        // accessibility nodes. Bring it into view before measuring its screen position.
-        history.performScrollTo()
-        val original=history.fetchSemanticsNode().boundsInRoot.top
+        // The link is the last element after a 100,000 CSS-pixel spacer. Put the underlying
+        // scroll view at the physical end directly, so no implicit accessibility scroll can
+        // move the reference point during the first pinch.
+        rule.waitUntil(15_000) {
+            var longPage=false
+            rule.runOnUiThread { longPage=view.progress==100 && view.interactionEnabled && view.contentHeight*view.scale>view.height*2 }
+            longPage
+        }
+        rule.runOnUiThread { view.scrollContent(Int.MAX_VALUE) }
+        val original=history.settledVisibleScreenTop(view)
         val density=view.resources.displayMetrics.density
         repeat(10) {cycle->
             val focus=center()
             continuousOutAndBack(focus,48f*density,150f*density,steps=10)
             rule.waitForIdle()
-            assertEquals("History drifted after real pinch cycle $cycle",original,history.fetchSemanticsNode().boundsInRoot.top,8f*density)
+            assertEquals("History drifted after real pinch cycle $cycle",original,history.settledVisibleScreenTop(view),8f*density)
             rule.runOnIdle{assertSame(view,webView())}
         }
     }

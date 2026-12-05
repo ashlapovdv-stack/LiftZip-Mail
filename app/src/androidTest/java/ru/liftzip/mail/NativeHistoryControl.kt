@@ -1,6 +1,7 @@
 package ru.liftzip.mail
 
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -110,6 +111,44 @@ internal class NativeHistoryControl(
         assertExists()
         node()!!.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
         rule.waitForIdle()
+    }
+    /** Sample the real on-screen button only after Chromium has presented the requested viewport.
+     * Read-only: this must never move the document back after a gesture. */
+    fun settledVisibleScreenTop(view: MailHtmlWebView): Float {
+        val presented=java.util.concurrent.atomic.AtomicBoolean(false)
+        rule.runOnUiThread { view.afterVisualLayout { presented.set(true) } }
+        var previous: Pair<Int,Int>?=null
+        var stableSince=0L
+        var lastBounds=Rect()
+        var viewport=Rect()
+        var scrollY=0
+        val timeout=15_000L
+        try {
+            rule.waitUntil(timeout) {
+                if(!presented.get())return@waitUntil false
+                val button=node()
+                lastBounds=Rect().also { button?.getBoundsInScreen(it) }
+                rule.runOnUiThread {
+                    viewport=Rect()
+                    if(view.getGlobalVisibleRect(viewport)) {
+                        val rootOrigin=IntArray(2)
+                        view.rootView.getLocationOnScreen(rootOrigin)
+                        viewport.offset(rootOrigin[0],rootOrigin[1])
+                    }
+                    scrollY=view.scrollY
+                }
+                val visible=button?.isVisibleToUser==true && !lastBounds.isEmpty &&
+                    viewport.contains(lastBounds.centerX(),lastBounds.centerY())
+                val observed=if(visible)scrollY to lastBounds.top else null
+                val now=SystemClock.uptimeMillis()
+                if(observed!=previous){previous=observed;stableSince=now}
+                // Accessibility and WebView scroll snapshots arrive on different frames.
+                observed!=null && now-stableSince>=100L
+            }
+        } catch(e: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("History button did not settle on screen; button=$lastBounds viewport=$viewport scrollY=$scrollY",e)
+        }
+        return lastBounds.top.toFloat()
     }
     fun performClick()=apply {
         assertIsDisplayed()
