@@ -25,6 +25,9 @@ class MailNotifications(private val context: Context) {
     private val prefs=context.getSharedPreferences("mail-notifications",Context.MODE_PRIVATE)
     private val details=mutableMapOf<String,String>()
     companion object {
+        const val REPLY = "ru.liftzip.mail.REPLY"
+        const val READ = "ru.liftzip.mail.MARK_READ"
+        const val TRASH = "ru.liftzip.mail.TRASH"
         const val MESSAGE_EXTRA="mail-message-id"
         const val CHANNEL="mail"
         private const val GROUP="new-mail"
@@ -44,9 +47,16 @@ class MailNotifications(private val context: Context) {
                 connected=network.activeNetwork?.let{network.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)}==true)
         }
     }
-    private fun openApp(id: String?=null)=PendingIntent.getActivity(context,0,Intent(context,MainActivity::class.java)
-        .setAction(Intent.ACTION_VIEW).setData(Uri.parse(NotificationNavigation.uri(id))).putExtra(MESSAGE_EXTRA,id).putExtra("mail-open-inbox",id==null)
+    private fun openApp(id: String?=null, action: String=Intent.ACTION_VIEW)=PendingIntent.getActivity(context,0,Intent(context,MainActivity::class.java)
+        .setAction(action).setData(Uri.parse(NotificationNavigation.uri(id))).putExtra(MESSAGE_EXTRA,id).putExtra("mail-open-inbox",id==null)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    private fun messageAction(id: String, action: String, title: String): NotificationCompat.Action {
+        val intent = Intent(context, MailNotificationActionReceiver::class.java)
+            .setAction(action).setData(Uri.parse(NotificationNavigation.uri(id)))
+        val pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Action.Builder(0, title, pending).setAuthenticationRequired(true).build()
+    }
+
     private fun dismissIntent(ids: Collection<String>)=PendingIntent.getBroadcast(context,0,Intent(context,MailNotificationDismissReceiver::class.java)
         .setData(Uri.parse("liftzip-mail://dismiss/"+Uri.encode(ids.sorted().joinToString("|"))))
         .putStringArrayListExtra("ids",ArrayList(ids)),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -93,6 +103,9 @@ class MailNotifications(private val context: Context) {
                 .setSubText(account).setWhen(m.date).setShowWhen(true).setContentIntent(openApp(m.id)).setDeleteIntent(dismissIntent(listOf(m.id)))
                 .setAutoCancel(true).setOnlyAlertOnce(m.id in posted).setSilent(m.id!=audible)
                 .setCategory(NotificationCompat.CATEGORY_EMAIL).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(public)
+                .addAction(0, "Ответить", openApp(m.id, REPLY))
+                .addAction(messageAction(m.id, READ, "Прочитано"))
+                .addAction(messageAction(m.id, TRASH, "Удалить"))
             if(group)builder.setGroup(GROUP).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             if(!post("mail:${m.id}",100,builder.build()))return@synchronized
         }
@@ -127,5 +140,26 @@ class MailNotificationDismissReceiver: BroadcastReceiver() {
         MailNotifications(context).dismiss(ids)
         val pending=goAsync()
         CoroutineScope(Dispatchers.IO).launch{try{(context.applicationContext as MailApplication).repository.load()}catch(_: Exception){}finally{pending.finish()}}
+    }
+}
+
+class MailNotificationActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = NotificationNavigation.destination(intent.dataString)?.messageId ?: return
+        val action = intent.action
+        if (action != MailNotifications.READ && action != MailNotifications.TRASH) return
+        val pending = goAsync()
+        val repository = (context.applicationContext as MailApplication).repository
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                repository.load()
+                if (action == MailNotifications.READ) repository.markRead(setOf(id), false)
+                else repository.deleteMessages(setOf(id))
+            } catch (failure: Exception) {
+                android.util.Log.e("MailNotificationAction", "Local action failed: " + failure.javaClass.simpleName)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 }

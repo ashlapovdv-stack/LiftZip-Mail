@@ -161,6 +161,7 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
         val item=snapshot.messages.firstOrNull { it.id==id } ?: repo.cachedHeader(id)
         return item?.takeUnless { it.pendingDelete }
     }
+    suspend fun notificationReply(message: MailItem) = repo.reply(message)
     suspend fun notificationMessage(id: String)=repo.cachedMessage(id)
     suspend fun preserveDraft(draft: ComposeDraft) {
         if(mutable.value.busy)return

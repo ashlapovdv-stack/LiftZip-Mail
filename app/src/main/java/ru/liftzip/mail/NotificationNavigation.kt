@@ -7,7 +7,7 @@ import java.util.UUID
 
 /** Null messageId means the group of unread messages, never an arbitrary message. */
 data class NotificationDestination(val messageId: String?=null)
-data class NotificationOpenRequest(val destination: NotificationDestination,val token: String=UUID.randomUUID().toString())
+data class NotificationOpenRequest(val destination: NotificationDestination,val token: String=UUID.randomUUID().toString(), val reply: Boolean=false)
 
 object NotificationNavigation {
     fun uri(messageId: String?=null): String = if(messageId==null)"liftzip-mail://open/unread" else

@@ -101,7 +101,7 @@ class MainActivity: ComponentActivity() {
     private val requestedMessage=MutableStateFlow<NotificationOpenRequest?>(null)
     private fun handleNotification(intent: Intent?) {
         requestedMessage.value=NotificationNavigation.destination(intent?.dataString,intent?.getStringExtra(MailNotifications.MESSAGE_EXTRA),
-            intent?.getBooleanExtra("mail-open-inbox",false)==true)?.let{NotificationOpenRequest(it)}
+            intent?.getBooleanExtra("mail-open-inbox",false)==true)?.let{NotificationOpenRequest(it, reply=intent?.action==MailNotifications.REPLY)}
     }
     private fun consumeNotification(token: String) {
         if(requestedMessage.value?.token!=token)return
@@ -233,7 +233,18 @@ private val Paper=Color(0xFFF8F9F6)
                 currentCoroutineContext().ensureActive()
                 selected=id;openingSummary=message
                 if(message==null)route="message-missing"
-                else {route="reader";vm.notificationOpened(id)}
+                else {
+                    route="reader"
+                    vm.notificationOpened(id)
+                    if(request.reply) {
+                        try {
+                            val ready=vm.notificationReply(message)
+                            currentCoroutineContext().ensureActive()
+                            if(route=="reader" && selected==id)compose(ready)
+                        } catch(e: CancellationException){throw e}
+                        catch(e: Exception){vm.notice(friendlyError(e),error=true)}
+                    }
+                }
             }
             onNotificationConsumed(request.token)
         }
