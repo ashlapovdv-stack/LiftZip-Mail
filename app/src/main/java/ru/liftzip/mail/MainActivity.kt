@@ -64,6 +64,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -875,6 +876,7 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
     val background=if(checked)colors.primaryContainer else listBackground
     val ink=if(checked)colors.onPrimaryContainer else colors.onSurface
     val secondaryInk=lerp(if(checked)colors.onPrimaryContainer else colors.onSurfaceVariant,background,0.18f)
+    val statusBlue=if(background.luminance()>0.45f)Color(0xFF1565C0) else Color(0xFF90CAFF)
     val mailboxColor=accountColor(account)
     val date=remember(m.date,System.currentTimeMillis()/60_000L){displayDate(m.date)}
     val sender=remember(m.sender,m.senderEmail) {
@@ -909,6 +911,14 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
                         fontWeight=messageWeight,fontSize=16.sp,lineHeight=20.sp,color=ink)
                     if (folderLabel != null) Text(folderLabel, Modifier.widthIn(max=100.dp).padding(start=4.dp),
                         maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=11.sp,color=secondaryInk)
+                    if(m.answered) {
+                        Spacer(Modifier.width(5.dp))
+                        Icon(Icons.AutoMirrored.Outlined.Reply,"Ответили",Modifier.size(20.dp),tint=statusBlue)
+                    }
+                    if(m.forwarded) {
+                        Spacer(Modifier.width(5.dp))
+                        Icon(Icons.AutoMirrored.Outlined.Forward,"Переслали",Modifier.size(20.dp),tint=statusBlue)
+                    }
                     Text(date,Modifier.padding(start=7.dp),fontSize=12.sp,lineHeight=16.sp,color=secondaryInk,maxLines=1)
                 }
                 Text(m.subject.ifBlank{"Без темы"},Modifier.fillMaxWidth().padding(start=12.dp).testTag("mail-row-subject"),
@@ -920,14 +930,6 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
                     if(m.attachments.isNotEmpty()||m.outgoing.isNotEmpty()) {
                         Spacer(Modifier.width(5.dp))
                         Icon(Icons.Outlined.AttachFile,"Есть вложения",Modifier.size(14.dp),tint=secondaryInk)
-                    }
-                    if(m.answered) {
-                        Spacer(Modifier.width(5.dp))
-                        Icon(Icons.AutoMirrored.Outlined.Reply,"Ответили",Modifier.size(16.dp),tint=secondaryInk)
-                    }
-                    if(m.forwarded) {
-                        Spacer(Modifier.width(5.dp))
-                        Icon(Icons.AutoMirrored.Outlined.Forward,"Переслали",Modifier.size(16.dp),tint=secondaryInk)
                     }
                     // Keep the action slot while selecting so preview width and row height remain stable.
                     Box(Modifier.size(32.dp),contentAlignment=Alignment.Center) {
