@@ -17,7 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-  LIFTZIP_BASELINE_RUN: '47941925709'
+  LIFTZIP_BASELINE_RUN: '48709439100'
 
 jobs:
   build:

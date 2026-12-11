@@ -60,6 +60,10 @@ class MailNotifications(private val context: Context) {
     private fun dismissIntent(ids: Collection<String>)=PendingIntent.getBroadcast(context,0,Intent(context,MailNotificationDismissReceiver::class.java)
         .setData(Uri.parse("liftzip-mail://dismiss/"+Uri.encode(ids.sorted().joinToString("|"))))
         .putStringArrayListExtra("ids",ArrayList(ids)),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    private fun mailNotification() = NotificationCompat.Builder(context, CHANNEL)
+        .setSmallIcon(R.drawable.ic_notification)
+        .setColor(android.graphics.Color.rgb(0, 112, 239))
+
     private fun channel(){manager.createNotificationChannel(NotificationChannel(CHANNEL,"Новые письма",NotificationManager.IMPORTANCE_DEFAULT).apply{setShowBadge(true)})}
     private fun post(tag: String?,id: Int,notification: android.app.Notification): Boolean {
         if(Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return false
@@ -91,13 +95,13 @@ class MailNotifications(private val context: Context) {
         val group=plan.messages.size>1
         val audible=children.firstOrNull{it.id !in posted}?.id
         val names=accounts.associate{it.id to it.name}
-        val public=NotificationCompat.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle("Новая почта").setContentText("Откройте телефон для просмотра").build()
+        val public=mailNotification().setContentTitle("Новая почта").setContentText("Откройте телефон для просмотра").build()
         for(m in children) {
             val account=names[m.accountId].orEmpty()
             val sender=m.sender.ifBlank{m.senderEmail}.ifBlank{"Без отправителя"}
             val subject=NotificationRules.subject(m)
             val text=if(m.contentCached)details.getOrPut(m.id){preparedBody(m.id)?:NotificationRules.body(m)}else NotificationRules.body(m)
-            val builder=NotificationCompat.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_notification)
+            val builder=mailNotification()
                 .setContentTitle(sender).setContentText(subject)
                 .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(sender).bigText(subject+"\n\n"+text).setSummaryText(account))
                 .setSubText(account).setWhen(m.date).setShowWhen(true).setContentIntent(openApp(m.id)).setDeleteIntent(dismissIntent(listOf(m.id)))
@@ -113,7 +117,7 @@ class MailNotifications(private val context: Context) {
             val style=NotificationCompat.InboxStyle().setBigContentTitle("Новых писем: ${plan.messages.size}").setSummaryText("Непрочитанная почта")
             children.take(6).forEach{style.addLine(it.sender+" — "+NotificationRules.subject(it))}
             if(plan.messages.size>NotificationRules.MAX_CHILDREN)style.addLine("Остальные письма — в приложении")
-            post(SUMMARY,100,NotificationCompat.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_notification)
+            post(SUMMARY,100,mailNotification()
                 .setContentTitle("Новых писем: ${plan.messages.size}").setContentText("Разверните группу для просмотра писем").setNumber(plan.messages.size)
                 .setStyle(style).setGroup(GROUP).setGroupSummary(true).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
                 .setContentIntent(openApp()).setDeleteIntent(dismissIntent(plan.messages.map{it.id})).setAutoCancel(true).setSilent(true)
@@ -125,7 +129,7 @@ class MailNotifications(private val context: Context) {
     fun test(): Boolean=synchronized(lock) {
         if(!access(context).canPost)return@synchronized false
         channel()
-        post("mail-test",102,NotificationCompat.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_notification)
+        post("mail-test",102,mailNotification()
             .setContentTitle("Проверка уведомлений Lift-Zip").setContentText("Разрешение уведомлений работает")
             .setStyle(NotificationCompat.BigTextStyle().bigText("Это проверка уведомления на этом телефоне. Письмо не отправлялось. При получении почты здесь будут отправитель, тема и начало текста."))
             .setContentIntent(openApp()).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).build())
