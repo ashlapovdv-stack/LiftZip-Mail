@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.*
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -99,6 +100,27 @@ class OrderShareDeviceTest {
                     assertEquals(listOf(1,2,3), draft.attachments.map {
                         app.contentResolver.openInputStream(Uri.parse(it.uri))!!.use { input -> input.read() }
                     })
+                    app.contentResolver.call(photo, "grant", null, null)
+                    screen.onActivity { it.startActivity(share("Заказ с фото", source("6/1.jpg"), pdf)) }
+                    awaitSubject("Заказ с фото")
+                    app.contentResolver.call(photo, "revoke", null, null)
+                    screen.recreate()
+                    awaitSubject("Заказ с фото")
+                    ui.waitUntil(15000) { ui.onAllNodesWithTag("draft-photo", useUnmergedTree=true).fetchSemanticsNodes().size == 1 }
+                    val strip = ui.onNodeWithTag("draft-attachments").fetchSemanticsNode().boundsInRoot
+                    assertTrue(strip.top >= ui.onNodeWithTag("compose-Тема").fetchSemanticsNode().boundsInRoot.bottom)
+                    assertTrue(strip.bottom <= ui.onNodeWithTag("compose-body").fetchSemanticsNode().boundsInRoot.top)
+                    ui.onNodeWithText("2 вложения", substring=true).assertExists()
+                    ui.onNodeWithContentDescription("Удалить счёт.pdf").performClick()
+                    ui.onNodeWithText("1 вложение", substring=true).assertExists()
+                    ui.onNodeWithTag("draft-photo", useUnmergedTree=true).assertIsDisplayed()
+                    val bitmap = ui.onNodeWithTag("compose-screen").captureToImage().asAndroidBitmap()
+                    app.openFileOutput("compose-shared-photo.png", 0).use {
+                        check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                    ui.onNodeWithContentDescription("Удалить 1.jpg").performClick()
+                    ui.onNodeWithTag("draft-attachments").assertDoesNotExist()
+                    ui.onNodeWithTag("compose-body").assertTextEquals(body)
                     app.contentResolver.call(photo, "grant", null, null)
                     screen.onActivity {
                         it.startActivity(share("Не все файлы", source("4/большой.pdf"), source("5/пропал.txt")))

@@ -17,7 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-  LIFTZIP_BASELINE_RUN: '48723921753'
+  LIFTZIP_BASELINE_RUN: '49556838579'
 
 jobs:
   build:
@@ -160,6 +160,8 @@ jobs:
             adb shell am instrument -w -e class ru.liftzip.mail.OrderShareDeviceTest ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > orders-share-check.txt
             cat orders-share-check.txt
             grep -Fx 'OK (2 tests)' orders-share-check.txt
+            adb exec-out run-as ru.liftzip.mail cat files/compose-shared-photo.png > compose-shared-photo.png
+            test -s compose-shared-photo.png
             adb shell am instrument -w -e class 'ru.liftzip.mail.ServerMailboxSearchDeviceTest,ru.liftzip.mail.MailScreensDeviceTest#inboxSearchShowsSentAndServerOnlyResultsAndClearingRestoresInbox' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mailbox-search-check.txt
             cat mailbox-search-check.txt
             grep -Fx 'OK (2 tests)' mailbox-search-check.txt
@@ -182,6 +184,7 @@ jobs:
           path: |
             upgrade-check.txt
             orders-share-check.txt
+            compose-shared-photo.png
             mailbox-search-check.txt
             sent-quote-check.txt
             background-journal-check.txt

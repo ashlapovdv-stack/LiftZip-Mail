@@ -21,7 +21,7 @@ public final class OrderFixtureProvider extends ContentProvider {
             getContext().grantUriPermission("ru.liftzip.mail", root, read | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
         } else {
             getContext().revokeUriPermission(root, read);
-            for (int i=1; i<=5; i++) new File(getContext().getCacheDir(), "sample"+i).delete();
+            for (int i=1; i<=6; i++) new File(getContext().getCacheDir(), "sample"+i).delete();
         }
         return Bundle.EMPTY;
     }
@@ -32,8 +32,23 @@ public final class OrderFixtureProvider extends ContentProvider {
     }
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         int index = Integer.parseInt(uri.getPathSegments().get(0));
-        if (index < 1 || index > 4) throw new FileNotFoundException();
+        if (index < 1 || (index > 4 && index != 6)) throw new FileNotFoundException();
         File file = new File(getContext().getCacheDir(), "sample"+index);
+        if (index == 6) {
+            android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(360, 640, android.graphics.Bitmap.Config.ARGB_8888);
+            try (FileOutputStream stream = new FileOutputStream(file)) {
+                android.graphics.Canvas canvas = new android.graphics.Canvas(image);
+                canvas.drawColor(0xff91b7df);
+                android.graphics.Paint ink = new android.graphics.Paint();
+                ink.setColor(0xff213b63);
+                canvas.drawRect(40, 100, 320, 540, ink);
+                ink.setColor(0xffffcc5a);
+                canvas.drawCircle(180, 320, 105, ink);
+                image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, stream);
+            } catch (IOException e) { throw new FileNotFoundException(); }
+            finally { image.recycle(); }
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+        }
         try (RandomAccessFile out = new RandomAccessFile(file, "rw")) {
             out.write(index);
             if (index == 4) out.setLength(20L*1024*1024+1);

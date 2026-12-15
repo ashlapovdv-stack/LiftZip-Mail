@@ -254,6 +254,21 @@ import androidx.compose.ui.unit.dp
                 ComposeField("Скр. копия",d.bcc,{onChange(d.copy(bcc=it))},!s.busy,email=true)
             }
             ComposeField("Тема",d.subject,{onChange(d.copy(subject=it))},!s.busy)
+            DraftAttachments(d.attachments.filter { it.contentId.isBlank() }, !s.busy,
+                onOpen={ file ->
+                    runCatching {
+                        val uri = Uri.parse(file.uri)
+                        context.startActivity(Intent(Intent.ACTION_VIEW)
+                            .setDataAndType(uri, AttachmentRules.mime(file.name, file.mime))
+                            .apply { clipData = ClipData.newRawUri(file.name, uri) }
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                    }.onFailure { attachmentError="Не удалось открыть файл для просмотра." }
+                },
+                onRemove={ file ->
+                    attachmentError=null
+                    onChange(d.copy(attachments=d.attachments.filterNot { it.uri == file.uri }))
+                })
+            attachmentError?.let { Text(it, Modifier.padding(horizontal=16.dp), color=colors.error) }
             ComposeHtmlEditor(d,!s.busy,session,onChange)
             d.quote?.takeUnless{it.kind=="draft" && it.plain.isEmpty() && it.html.isEmpty()}?.let{quote->
                 Column(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
@@ -279,15 +294,6 @@ import androidx.compose.ui.unit.dp
                     TextButton(onClick=onRetryForward,enabled=!s.busy){Text("Повторить подготовку")}
                     if(files.any{it.contentId.isNotBlank()})Text("Для отправки без встроенных изображений исключите цитату.",style=MaterialTheme.typography.bodySmall)
                 }
-            }
-            Column(Modifier.padding(horizontal=16.dp)) {
-                d.attachments.filter{it.contentId.isBlank()}.forEach{file->InputChip(selected=false,onClick={runCatching{
-                    val uri=Uri.parse(file.uri)
-                    context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,AttachmentRules.mime(file.name,file.mime)).apply{clipData=ClipData.newRawUri(file.name,uri)}.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                }.onFailure{attachmentError="Не удалось открыть файл для просмотра."}},label={Text(file.name,maxLines=1,overflow=TextOverflow.Ellipsis)},trailingIcon={
-                    IconButton(onClick={onChange(d.copy(attachments=d.attachments.filter{it.uri!=file.uri}))},enabled=!s.busy,modifier=Modifier.size(24.dp)){Icon(Icons.Outlined.Close,"Удалить вложение",Modifier.size(16.dp))}
-                })}
-                attachmentError?.let{Text(it,color=colors.error)}
             }
             Spacer(Modifier.height(16.dp))
         }
