@@ -182,7 +182,7 @@ private val ComposeActionBlue = Color(0xFF1976E8)
     },bottomBar={Box(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()){
         Spacer(Modifier.fillMaxWidth().height(1.dp).onGloballyPositioned{onNoticeAnchor(it.boundsInRoot().top)})
     }}) { padding->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxSize().padding(padding).mailVerticalScroll(rememberScrollState())) {
             if(d.previousDeliveryUncertain)Text("Результат прошлой отправки неизвестен. Проверьте доставку перед повтором.",Modifier.padding(16.dp),color=colors.error)
             Box {
                 Row(Modifier.fillMaxWidth().heightIn(min=44.dp).clickable(enabled=!s.busy){senderMenu=true}.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -201,7 +201,7 @@ private val ComposeActionBlue = Color(0xFF1976E8)
             var recipientRowHeight by remember { mutableIntStateOf(0) }
             Box(Modifier.fillMaxWidth().onSizeChanged { recipientRowHeight=it.height }) {
                 ComposeField("Кому",d.to,{onChange(d.copy(to=it));recipientEditing=true},!s.busy,email=true,trailing={
-                    IconButton(colors=actionColors,onClick={showContacts=true;recipientEditing=false},enabled=!s.busy){Icon(Icons.Outlined.Contacts,"Адресная книга")}
+                    IconButton(colors=actionColors,onClick={showContacts=true;recipientEditing=false},enabled=!s.busy){Icon(Icons.Outlined.PersonAdd,"Адресная книга")}
                     IconButton(colors=actionColors,onClick={copies=!copies},enabled=!s.busy,modifier=Modifier.semantics{stateDescription=if(copies)"Развернуто"else "Свернуто"}) {
                         Icon(if(copies)Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,"Копия и скрытая копия")
                     }

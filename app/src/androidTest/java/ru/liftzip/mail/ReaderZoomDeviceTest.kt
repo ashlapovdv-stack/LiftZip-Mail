@@ -140,6 +140,30 @@ class ReaderZoomDeviceTest {
         rule.waitForIdle()
     }
 
+    @Test fun verticalDragGainsFifteenPercentBeforeRelease() {
+        rule.setContent { MailTheme { reader() } }
+        val view = loaded()
+        rule.runOnIdle {
+            val downTime = SystemClock.uptimeMillis()
+            fun send(action: Int, y: Float) {
+                val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, view.width/2f, y, 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                try { view.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            val y = view.height * 0.75f
+            send(MotionEvent.ACTION_DOWN, y)
+            send(MotionEvent.ACTION_MOVE, y - 100f)
+            val start = view.scrollY
+            send(MotionEvent.ACTION_MOVE, y - 300f)
+            val up = view.scrollY
+            send(MotionEvent.ACTION_MOVE, y - 200f)
+            val back = view.scrollY
+            send(MotionEvent.ACTION_CANCEL, y - 200f)
+            assertEquals(230f, (up - start).toFloat(), 1f)
+            assertEquals(115f, (up - back).toFloat(), 1f)
+        }
+    }
+
     @Test fun zoomResetAppearsWhenPinchingBelowInitialScale() {
         // Fit-width can already be at WebView's minimum scale. Start at the
         // original HTML scale so a genuine zoom-out gesture is possible.
