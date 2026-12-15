@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -99,21 +100,19 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity: ComponentActivity() {
-    private val requestedDraft = MutableStateFlow<Intent?>(null)
-    private fun receive(intent: Intent) {
-        if (SharedDrafts.accepts(intent)) {
+    private val mailModel by viewModels<MailViewModel>()
+
+    private fun receive(request: Intent) {
+        if (SharedDrafts.accepts(request)) {
             requestedMessage.value = null
-            requestedDraft.value = intent
-        } else handleNotification(intent)
-    }
-    private fun consumeShare(request: Intent) {
-        if (requestedDraft.compareAndSet(request, null) && intent === request) {
-            setIntent(Intent(this, MainActivity::class.java))
+            // A share is a one-shot editor request. Keep the Activity's launch identity
+            // stable across onNewIntent and recreation, without retaining its payload.
+            if (intent === request) setIntent(request.cloneFilter())
+            mailModel.requestedDraft.value = request
+        } else {
+            setIntent(request)
+            handleNotification(request)
         }
-    }
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putBoolean("share-pending", requestedDraft.value != null)
     }
     private val requestedMessage=MutableStateFlow<NotificationOpenRequest?>(null)
     private fun handleNotification(intent: Intent?) {
@@ -137,21 +136,24 @@ class MainActivity: ComponentActivity() {
         mail.logMailVisibility(false)
         super.onStop()
     }
-    override fun onNewIntent(intent: Intent){super.onNewIntent(intent);setIntent(intent);receive(intent)}
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receive(intent)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val refreshHz = if (Build.VERSION.SDK_INT >= 30) display?.refreshRate else null
         (application as MailApplication).startupFrameProbe.start(window, refreshHz ?: 60f)
         edgeMailWindow()
         if (!SharedDrafts.accepts(intent) ||
-            (savedInstanceState?.getBoolean("share-pending") ?: (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0))
+            (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0)
         ) receive(intent)
         setContent {
-            val share by requestedDraft.collectAsStateWithLifecycle()
+            val vm = mailModel
+            val share by vm.requestedDraft.collectAsStateWithLifecycle()
             val message by requestedMessage.collectAsStateWithLifecycle()
-            val vm: MailViewModel=viewModel()
             val style by remember(vm){vm.state.map{it.style}.distinctUntilChanged()}.collectAsStateWithLifecycle(initialValue=MailStyle.STANDARD)
-            MailTheme(style=style) { MailApp(vm,notificationRequest=message,onNotificationConsumed=::consumeNotification, share=share, onShared=::consumeShare) }
+            MailTheme(style=style) { MailApp(vm,notificationRequest=message,onNotificationConsumed=::consumeNotification, share=share, onShared={vm.requestedDraft.compareAndSet(it,null)}) }
         }
     }
 }

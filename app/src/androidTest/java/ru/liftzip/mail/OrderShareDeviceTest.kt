@@ -99,7 +99,17 @@ class OrderShareDeviceTest {
                     assertEquals(listOf(1,2,3), draft.attachments.map {
                         app.contentResolver.openInputStream(Uri.parse(it.uri))!!.use { input -> input.read() }
                     })
+                    app.contentResolver.call(photo, "grant", null, null)
+                    screen.onActivity {
+                        it.startActivity(share("Не все файлы", source("4/большой.pdf"), source("5/пропал.txt")))
+                    }
+                    ui.waitUntil(15000) { ui.onAllNodesWithText("Импорт письма").fetchSemanticsNodes().isNotEmpty() }
+                    ui.onNodeWithText("большой.pdf", substring=true).assertExists()
+                    ui.onNodeWithText("пропал.txt", substring=true).assertExists()
+                    ui.onNodeWithText("Понятно").performClick()
+                    awaitSubject("Не все файлы")
                     assertFalse(db.actions().any { it.accountId in ids && it.kind == ActionKind.SEND })
+                    assertFalse(db.messages().any { it.accountId in ids && it.localFolder == "outbox" })
                 }
             } finally {
                 runBlocking { repo.setDefaultAccount(original); repo.removeAccount(account.id); repo.removeAccount(second.id) }
