@@ -58,7 +58,16 @@ object ComposerHtml {
         }
         return cleaned.body().html()
     }
-    fun plain(html: String): String = QuoteStructure.plainProjection(clean(html))
+    fun plain(html: String): String {
+        val safe = clean(html)
+        // The editor expresses plain text line endings as <br>. The reader's compact
+        // text projection would merge adjacent breaks, losing blank lines in orders.
+        if ("<br>" in safe) {
+            val body = Jsoup.parseBodyFragment(safe).body()
+            if (body.children().all { it.normalName() == "br" }) return body.wholeText()
+        }
+        return QuoteStructure.plainProjection(safe)
+    }
     fun hasContent(draft: ComposeDraft)=draft.bodyHtml?.let{html->plain(html).isNotBlank() || Jsoup.parse(clean(html)).select("img[src]").isNotEmpty()}?:draft.body.isNotBlank()
     fun initial(draft: ComposeDraft)=draft.bodyHtml?.let(::clean)?:ComposeContent.escaped(draft.body).replace("\n","<br>")
     fun forEditing(draft: ComposeDraft): ComposeDraft {

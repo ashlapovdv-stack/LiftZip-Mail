@@ -1,7 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="ru.liftzip.mail.test.FIXTURE_READ" android:protectionLevel="signature" />
     <application>
         <provider android:name="ru.liftzip.mail.OrderFixtureProvider"
             android:authorities="ru.liftzip.mail.test.orders"
+            android:readPermission="ru.liftzip.mail.test.FIXTURE_READ"
             android:grantUriPermissions="true" android:exported="true" />
     </application>
 </manifest>

@@ -104,6 +104,7 @@ internal class ComposeEditorWebView(context: Context,val draftId: String,initial
         }
         val nonce=UUID.randomUUID().toString()
         val previewHtml=org.jsoup.Jsoup.parseBodyFragment(ComposerHtml.clean(initial)).also { doc->
+            doc.outputSettings().prettyPrint(false)
             doc.select("img[src^=cid:]").forEach { img->
                 val cid=img.attr("src").substring(4)
                 previews[cid]?.let { uri->img.attr("data-liftzip-cid",cid);img.attr("src",imageUrl(uri)) }

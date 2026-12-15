@@ -45,10 +45,12 @@ class OrderShareDeviceTest {
     @Test fun chooserAndEditorRetainSeparateDraftsAndPrivateCopies() {
         val account = MailAccount(name="Orders test", email="from@example.invalid",
             provider=Provider.CUSTOM, imapHost="imap.example.invalid", smtpHost="smtp.example.invalid")
+        val second = account.copy(id=java.util.UUID.randomUUID().toString(), email="other@example.invalid")
         runBlocking { repo.load() }
         val original = repo.snapshot.value.defaultAccountId
         LocalStore(app).use { db ->
             db.putAccount(account)
+            db.putAccount(second)
             try {
                 runBlocking { repo.setDefaultAccount(account.id) }
                 val first = share("Заказ без файлов")
@@ -64,10 +66,14 @@ class OrderShareDeviceTest {
                     awaitSubject("Заказ без файлов")
                     ui.onNodeWithTag("compose-Кому").assertTextEquals("")
                     ui.onNodeWithText(account.email).assertExists()
+                    ui.onNodeWithContentDescription("Выбрать отправителя").performClick()
+                    ui.onNodeWithText(second.email).performClick()
+                    ui.onNodeWithText(second.email).assertExists()
                     ui.onNodeWithTag("compose-Тема").performTextReplacement("Моя правка")
                     screen.onActivity { it.startActivity(single) }
                     awaitSubject("Одно фото")
                     ui.onNodeWithTag("compose-Кому").assertTextEquals("test@example.invalid")
+                    ui.onNodeWithText(account.email).assertExists()
                     ui.onNodeWithText("фото.jpg").assertExists()
                     screen.onActivity { it.startActivity(share("Несколько файлов", photo, pdf, other)) }
                     awaitSubject("Несколько файлов")
@@ -77,12 +83,14 @@ class OrderShareDeviceTest {
                     ui.onNodeWithContentDescription("Сохранить черновик и закрыть").performClick()
                     ui.waitUntil(15000) { ui.onAllNodesWithTag("compose-screen").fetchSemanticsNodes().isEmpty() }
                     app.contentResolver.call(photo, "revoke", null, null)
-                    val rows = db.messages().filter { it.accountId == account.id }
+                    val ids = setOf(account.id, second.id)
+                    val rows = db.messages().filter { it.accountId in ids }
                     assertEquals(3, rows.size)
                     assertTrue(rows.all { it.localFolder == "drafts" })
                     fun reopen(subject: String) = runBlocking {
                         repo.draftForEditing(rows.single { it.subject == subject }.id)
                     }
+                    assertEquals(second.id, reopen("Моя правка").accountId)
                     assertTrue(reopen("Моя правка").attachments.isEmpty())
                     assertEquals(1, reopen("Одно фото").attachments.size)
                     val draft = reopen("Несколько файлов")
@@ -91,10 +99,10 @@ class OrderShareDeviceTest {
                     assertEquals(listOf(1,2,3), draft.attachments.map {
                         app.contentResolver.openInputStream(Uri.parse(it.uri))!!.use { input -> input.read() }
                     })
-                    assertFalse(db.actions().any { it.accountId == account.id && it.kind == ActionKind.SEND })
+                    assertFalse(db.actions().any { it.accountId in ids && it.kind == ActionKind.SEND })
                 }
             } finally {
-                runBlocking { repo.setDefaultAccount(original); repo.removeAccount(account.id) }
+                runBlocking { repo.setDefaultAccount(original); repo.removeAccount(account.id); repo.removeAccount(second.id) }
             }
         }
     }
@@ -113,6 +121,7 @@ class OrderShareDeviceTest {
             assertTrue(result.errors[1].contains("пропал.txt") && result.errors[1].contains("прочитать"))
         } finally {
             SharedDrafts(app).discard(result.draft.id)
+            app.contentResolver.call(first, "revoke", null, null)
         }
     }
 }
