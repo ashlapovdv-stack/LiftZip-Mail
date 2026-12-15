@@ -1,0 +1,118 @@
+package ru.liftzip.mail
+
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class OrderShareDeviceTest {
+    @get:Rule val ui = createEmptyComposeRule()
+    private val app = ApplicationProvider.getApplicationContext<MailApplication>()
+    private val repo get() = app.repository
+    private val body = "Две штуки\n\nhttps://example.invalid/?p=1&n=2+3\n<текст>"
+    private fun source(path: String) = Uri.parse("content://ru.liftzip.mail.test.orders/$path")
+    private fun share(subject: String, vararg files: Uri) =
+        Intent(if (files.isEmpty()) Intent.ACTION_SENDTO else Intent.ACTION_SEND_MULTIPLE).apply {
+            setPackage(app.packageName)
+            if (files.isEmpty()) data = Uri.parse("mailto:") else {
+                type = "*/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(files.toList()))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newRawUri("files", files.first()).also { clip ->
+                    files.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                }
+            }
+            putExtra(Intent.EXTRA_EMAIL, if (files.isEmpty()) emptyArray<String>() else arrayOf("test@example.invalid"))
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+        }
+
+    private fun awaitSubject(subject: String) {
+        ui.waitUntil(15000) { ui.onAllNodesWithText(subject).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("compose-body").assertTextEquals(body)
+    }
+
+    @Test fun chooserAndEditorRetainSeparateDraftsAndPrivateCopies() {
+        val account = MailAccount(name="Orders test", email="from@example.invalid",
+            provider=Provider.CUSTOM, imapHost="imap.example.invalid", smtpHost="smtp.example.invalid")
+        runBlocking { repo.load() }
+        val original = repo.snapshot.value.defaultAccountId
+        LocalStore(app).use { db ->
+            db.putAccount(account)
+            try {
+                runBlocking { repo.setDefaultAccount(account.id) }
+                val first = share("Заказ без файлов")
+                val photo = source("1/фото.jpg")
+                val pdf = source("2/счёт.pdf")
+                val other = source("3/фото.jpg")
+                val single = share("Одно фото", photo)
+                listOf(first, single).forEach {
+                    assertEquals(MainActivity::class.java.name, it.resolveActivity(app.packageManager)?.className)
+                }
+                app.contentResolver.call(photo, "grant", null, null)
+                ActivityScenario.launch<MainActivity>(first.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { screen ->
+                    awaitSubject("Заказ без файлов")
+                    ui.onNodeWithTag("compose-Кому").assertTextEquals("")
+                    ui.onNodeWithText(account.email).assertExists()
+                    ui.onNodeWithTag("compose-Тема").performTextReplacement("Моя правка")
+                    screen.onActivity { it.startActivity(single) }
+                    awaitSubject("Одно фото")
+                    ui.onNodeWithTag("compose-Кому").assertTextEquals("test@example.invalid")
+                    ui.onNodeWithText("фото.jpg").assertExists()
+                    screen.onActivity { it.startActivity(share("Несколько файлов", photo, pdf, other)) }
+                    awaitSubject("Несколько файлов")
+                    ui.onAllNodesWithText("фото.jpg").assertCountEquals(2)
+                    screen.recreate()
+                    awaitSubject("Несколько файлов")
+                    ui.onNodeWithContentDescription("Сохранить черновик и закрыть").performClick()
+                    ui.waitUntil(15000) { ui.onAllNodesWithTag("compose-screen").fetchSemanticsNodes().isEmpty() }
+                    app.contentResolver.call(photo, "revoke", null, null)
+                    val rows = db.messages().filter { it.accountId == account.id }
+                    assertEquals(3, rows.size)
+                    assertTrue(rows.all { it.localFolder == "drafts" })
+                    fun reopen(subject: String) = runBlocking {
+                        repo.draftForEditing(rows.single { it.subject == subject }.id)
+                    }
+                    assertTrue(reopen("Моя правка").attachments.isEmpty())
+                    assertEquals(1, reopen("Одно фото").attachments.size)
+                    val draft = reopen("Несколько файлов")
+                    assertEquals(body, draft.body)
+                    assertEquals(listOf("фото.jpg","счёт.pdf","фото.jpg"), draft.attachments.map { it.name })
+                    assertEquals(listOf(1,2,3), draft.attachments.map {
+                        app.contentResolver.openInputStream(Uri.parse(it.uri))!!.use { input -> input.read() }
+                    })
+                    assertFalse(db.actions().any { it.accountId == account.id && it.kind == ActionKind.SEND })
+                }
+            } finally {
+                runBlocking { repo.setDefaultAccount(original); repo.removeAccount(account.id) }
+            }
+        }
+    }
+
+    @Test fun failedFilesAreNamedAndGoodOnesRemainInOrder() {
+        val first = source("1/фото.jpg")
+        app.contentResolver.call(first, "grant", null, null)
+        val intent = share("Ошибки", first, source("4/большой.pdf"), source("5/пропал.txt"))
+        intent.clipData!!.addItem(ClipData.Item(source("2/счёт.pdf")))
+        val result = runBlocking { SharedDrafts(app).read(intent, "sender") }
+        try {
+            assertEquals(body, result.draft.body)
+            assertEquals(listOf("фото.jpg", "счёт.pdf"), result.draft.attachments.map { it.name })
+            assertEquals(2, result.errors.size)
+            assertTrue(result.errors[0].contains("большой.pdf") && result.errors[0].contains("20 МБ"))
+            assertTrue(result.errors[1].contains("пропал.txt") && result.errors[1].contains("прочитать"))
+        } finally {
+            SharedDrafts(app).discard(result.draft.id)
+        }
+    }
+}

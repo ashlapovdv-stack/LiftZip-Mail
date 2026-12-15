@@ -106,7 +106,7 @@ fi
 adb shell am force-stop "$package"
 copy_history_files "$fixture/upgraded"
 python3 scripts/upgrade-history-fixture.py verify "$fixture/upgraded"
-echo "Verified archived body, pending UID, flags, disabled account, paused selection, mobile policy and theme." | tee -a "$report"
+echo "Verified existing draft, archived body, pending UID, flags, disabled account, paused selection, mobile policy and theme." | tee -a "$report"
 echo "Signed release upgrade from build $previous_code to $code retained app data and launched." | tee -a "$report"
 
 apksigner=$(find "${ANDROID_HOME:?}/build-tools" -name apksigner -type f | sort -V | tail -1)

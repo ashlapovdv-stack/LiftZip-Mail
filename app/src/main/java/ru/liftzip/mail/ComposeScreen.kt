@@ -70,7 +70,7 @@ import androidx.compose.ui.unit.dp
             OutgoingFile(uri.toString(),name,context.contentResolver.getType(uri)?:"application/octet-stream",size)
         }.getOrNull()}
         if(files.size!=uris.size)attachmentError="Некоторые файлы недоступны. Выберите их из папки на устройстве."
-        else if(files.any{it.size>20L*1024*1024}||(d.filesToSend()+files).sumOf{it.size.coerceAtLeast(0)}>25L*1024*1024)attachmentError="До 20 МБ на файл и 25 МБ суммарно."
+        else if(files.any{it.size>AttachmentRules.FILE_LIMIT}||(d.filesToSend()+files).sumOf{it.size.coerceAtLeast(0)}>AttachmentRules.TOTAL_LIMIT)attachmentError="До 20 МБ на файл и 25 МБ суммарно."
         else {attachmentError=null;onChange(d.copy(attachments=(d.attachments+files).distinctBy{it.uri}))}
     }
     val pickGallery=rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)){uris->
@@ -82,7 +82,7 @@ import androidx.compose.ui.unit.dp
             OutgoingFile(uri.toString(),name,context.contentResolver.getType(uri)?:"image/jpeg",size)
         }.getOrNull() }
         if(photos.size!=uris.size)attachmentError="Не удалось прочитать некоторые фотографии"
-        else if(photos.any{it.size>20L*1024*1024}||(d.filesToSend()+photos).sumOf{it.size.coerceAtLeast(0)}>25L*1024*1024)attachmentError="До 20 МБ на файл и 25 МБ суммарно."
+        else if(photos.any{it.size>AttachmentRules.FILE_LIMIT}||(d.filesToSend()+photos).sumOf{it.size.coerceAtLeast(0)}>AttachmentRules.TOTAL_LIMIT)attachmentError="До 20 МБ на файл и 25 МБ суммарно."
         else if(photos.isNotEmpty()){attachmentError=null;onChange(d.copy(attachments=(d.attachments+photos).distinctBy{it.uri}))}
     }
     val capturePhoto=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){success->

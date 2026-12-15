@@ -163,9 +163,17 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
     }
     suspend fun notificationReply(message: MailItem) = repo.reply(message)
     suspend fun notificationMessage(id: String)=repo.cachedMessage(id)
-    suspend fun preserveDraft(draft: ComposeDraft) {
-        if(mutable.value.busy)return
-        try{repo.saveDraft(draft)}catch(e: CancellationException){throw e}catch(e: Exception){notice(friendlyError(e),error=true)}
+    suspend fun preserveDraft(draft: ComposeDraft): Boolean {
+        if (mutable.value.busy) return false
+        return try {
+            repo.saveDraft(draft)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            notice(friendlyError(e), error=true)
+            false
+        }
     }
     fun showUnread(enabled: Boolean,accountId: String?){unreadScope.value=UnreadScope(enabled,accountId)}
     fun openMessage(id: String) {

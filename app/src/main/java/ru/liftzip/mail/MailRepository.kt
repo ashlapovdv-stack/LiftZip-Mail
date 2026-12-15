@@ -109,6 +109,7 @@ class MailRepository internal constructor(private val context: Context, private 
     private val attachmentCache=AttachmentCache(context)
     private val previews=PreviewStorage(context)
     private var storage=StorageStatus(limitMb=CacheRules.normalized(context.getSharedPreferences("mail-settings",Context.MODE_PRIVATE).getInt("cache-limit-mb",250)))
+    private val sharedDrafts=SharedDrafts(context)
     private val queueFiles=QueueFiles(context)
     private val actionMutex=Mutex()
     private val folderLocks=ConcurrentHashMap<String,Mutex>()
@@ -743,7 +744,7 @@ class MailRepository internal constructor(private val context: Context, private 
     suspend fun removeAccount(id: String)=withContext(Dispatchers.IO){coordinator.data{
         val outgoing=db.messages().filter{it.accountId==id}.flatMap{it.outgoing}.map{it.uri}.toSet()
         val retained=db.messages().filter{it.accountId!=id}.flatMap{it.outgoing}.map{it.uri}.toSet()
-        db.messages().filter{it.accountId==id}.forEach{ForwardWorker.cancel(context,it.id);forwardProgress.update{progress->progress-it.id};forwarded.remove(it.id)}
+        db.messages().filter{it.accountId==id}.forEach{ForwardWorker.cancel(context,it.id);forwardProgress.update{progress->progress-it.id};forwarded.remove(it.id);sharedDrafts.discard(it.id)}
         queueFiles.removeUris(outgoing-retained)
         coordinator.invalidate(id);db.removeAccount(id);attachmentCache.removeAccount(id)
         if(settings.getString("default-sender",null)==id)settings.edit().remove("default-sender").apply()
@@ -893,6 +894,7 @@ class MailRepository internal constructor(private val context: Context, private 
             }
             val pending=remote.map{it.copy(pendingDelete=true)}+actions.filter{it.kind==ActionKind.REMOVE_DRAFT}.mapNotNull{db.message(it.messageId)?.copy(pendingDelete=true)}
             db.applyActions(pending,remove=local.map{it.id}.toSet(),actions=actions)
+            local.forEach { sharedDrafts.discard(it.id) }
             remote.groupBy{it.accountId}.forEach{(id,rows)->
                 val edit=syncPrefs.edit()
                 if(syncPrefs.contains("unread:$id"))edit.putInt("unread:$id",TrashRules.unreadAfter(syncPrefs.getInt("unread:$id",0),rows))
@@ -1108,11 +1110,17 @@ class MailRepository internal constructor(private val context: Context, private 
             require(stored?.localFolder!="outbox"){"Письмо уже в Исходящих. Сначала отмените его отправку."}
             val merged=if(stored!=null)ForwardRules.mergeEditor(draft,stored.forwarding)else draft
             val m=merged.toMessage(account,"drafts").copy(editRevision=(stored?.editRevision?:0)+1,sourceDraftId=stored?.sourceDraftId?:draft.sourceDraftId)
-            db.applyActions(listOf(m),actions=listOf(actionFor(m,ActionKind.APPEND_DRAFT)));refresh()
+            db.applyActions(listOf(m),actions=listOf(actionFor(m,ActionKind.APPEND_DRAFT)))
+            sharedDrafts.discard(m.id, m.outgoing)
+            refresh()
         }
         wakeActions()
     }
-    suspend fun deleteDraft(id: String) {deleteMessages(setOf(id))}
+    suspend fun deleteDraft(id: String) {
+        deleteMessages(setOf(id))
+        // A newly shared, discarded editor may have no database row yet.
+        withContext(Dispatchers.IO) { if (db.message(id) == null) sharedDrafts.discard(id) }
+    }
     private suspend fun sourceHeaders(source: MailItem): MessageHeaders {
         source.headers?.let{return it}
         if(source.uid<=0)return MessageHeaders(messageId=source.internetMessageId)
@@ -1256,6 +1264,7 @@ class MailRepository internal constructor(private val context: Context, private 
             val m=frozen.toMessage(account,"outbox").copy(delivery="queued",sourceDraftId=old?.sourceDraftId?:draft.sourceDraftId,editRevision=(old?.editRevision?:0)+1)
             db.applyActions(listOf(m),actions=listOf(actionFor(m,ActionKind.SEND)),removeActions=setOf(ActionKind.APPEND_DRAFT.name+":"+m.id))
             queued=true
+            sharedDrafts.discard(draft.id)
             forwardProgress.update{it-draft.id};refresh()
         }}catch(e: Exception){if(!queued)queueFiles.removeUris(frozen.attachments.map{it.uri}.toSet());throw e}
         wakeActions()

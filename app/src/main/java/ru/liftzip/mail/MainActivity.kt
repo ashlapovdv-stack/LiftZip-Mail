@@ -99,6 +99,22 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity: ComponentActivity() {
+    private val requestedDraft = MutableStateFlow<Intent?>(null)
+    private fun receive(intent: Intent) {
+        if (SharedDrafts.accepts(intent)) {
+            requestedMessage.value = null
+            requestedDraft.value = intent
+        } else handleNotification(intent)
+    }
+    private fun consumeShare(request: Intent) {
+        if (requestedDraft.compareAndSet(request, null) && intent === request) {
+            setIntent(Intent(this, MainActivity::class.java))
+        }
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("share-pending", requestedDraft.value != null)
+    }
     private val requestedMessage=MutableStateFlow<NotificationOpenRequest?>(null)
     private fun handleNotification(intent: Intent?) {
         requestedMessage.value=NotificationNavigation.destination(intent?.dataString,intent?.getStringExtra(MailNotifications.MESSAGE_EXTRA),
@@ -121,18 +137,21 @@ class MainActivity: ComponentActivity() {
         mail.logMailVisibility(false)
         super.onStop()
     }
-    override fun onNewIntent(intent: Intent){super.onNewIntent(intent);setIntent(intent);handleNotification(intent)}
+    override fun onNewIntent(intent: Intent){super.onNewIntent(intent);setIntent(intent);receive(intent)}
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val refreshHz = if (Build.VERSION.SDK_INT >= 30) display?.refreshRate else null
         (application as MailApplication).startupFrameProbe.start(window, refreshHz ?: 60f)
         edgeMailWindow()
-        handleNotification(intent)
+        if (!SharedDrafts.accepts(intent) ||
+            (savedInstanceState?.getBoolean("share-pending") ?: (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0))
+        ) receive(intent)
         setContent {
+            val share by requestedDraft.collectAsStateWithLifecycle()
             val message by requestedMessage.collectAsStateWithLifecycle()
             val vm: MailViewModel=viewModel()
             val style by remember(vm){vm.state.map{it.style}.distinctUntilChanged()}.collectAsStateWithLifecycle(initialValue=MailStyle.STANDARD)
-            MailTheme(style=style) { MailApp(vm,notificationRequest=message,onNotificationConsumed=::consumeNotification) }
+            MailTheme(style=style) { MailApp(vm,notificationRequest=message,onNotificationConsumed=::consumeNotification, share=share, onShared=::consumeShare) }
         }
     }
 }
@@ -156,7 +175,8 @@ private val Paper=Color(0xFFF8F9F6)
     CompositionLocalProvider(LocalMailStyle provides style){MaterialTheme(colorScheme=selected,content=content)}
 }
 
-@Composable private fun MailApp(vm: MailViewModel=viewModel(),notificationRequest: NotificationOpenRequest?=null,onNotificationConsumed: (String)->Unit={}) {
+@Composable private fun MailApp(vm: MailViewModel=viewModel(),notificationRequest: NotificationOpenRequest?=null,onNotificationConsumed: (String)->Unit={},
+    share: Intent?=null, onShared: (Intent)->Unit={}) {
     val s by vm.state.collectAsStateWithLifecycle()
     val navigationScope=rememberCoroutineScope()
     var historyReturn by rememberSaveable { mutableStateOf("settings") }
@@ -222,6 +242,56 @@ private val Paper=Color(0xFFF8F9F6)
         val a=s.accounts.firstOrNull { it.id==senderId }
         if(a==null){if(s.accounts.isEmpty())route="add" else vm.notice("Включите ящик переключателем в меню.");return}
         draft=value?:ComposeDraft(accountId=a.id);route="compose"
+    }
+    var shareError by rememberSaveable { mutableStateOf<String?>(null) }
+    if (share != null) {
+        androidx.compose.ui.window.Dialog(onDismissRequest={},
+            properties=DialogProperties(dismissOnBackPress=false, dismissOnClickOutside=false)) {
+            Surface(shape=MaterialTheme.shapes.large) {
+                Row(Modifier.padding(24.dp), verticalAlignment=Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(24.dp))
+                    Text("Открываем черновик…", Modifier.padding(start=16.dp))
+                }
+            }
+        }
+    }
+    shareError?.let { message ->
+        AlertDialog(onDismissRequest={shareError=null}, title={Text("Импорт письма")},
+            text={Text(message, Modifier.verticalScroll(rememberScrollState()))},
+            confirmButton={TextButton(onClick={shareError=null}){Text("Понятно")}})
+    }
+    LaunchedEffect(share, s.loaded, s.busy) {
+        val request = share ?: return@LaunchedEffect
+        if (!s.loaded || s.busy) return@LaunchedEffect
+        val sender = SenderRules.forNewMessage(s.accounts, s.defaultAccountId, currentAccount)
+        if (sender == null) {
+            shareError = if (s.accounts.isEmpty()) "Добавьте почтовый ящик и снова поделитесь письмом."
+                else "Включите почтовый ящик в меню и снова поделитесь письмом."
+            onShared(request)
+            return@LaunchedEffect
+        }
+        try {
+            // Complete the current DOM edit and save it under its own ID before switching.
+            val previous = draft
+            if (route == "compose" && previous != null) {
+                val flushed = kotlinx.coroutines.CompletableDeferred<ComposeDraft>()
+                editorSession.flush(previous) { flushed.complete(it) }
+                if (!vm.preserveDraft(flushed.await())) {
+                    shareError = "Не удалось сохранить открытый черновик. Он остался в редакторе. Повторите импорт после сохранения."
+                    onShared(request)
+                    return@LaunchedEffect
+                }
+            }
+            val result = SharedDrafts(context.applicationContext).read(request, sender)
+            compose(result.draft)
+            shareError = if (result.errors.isEmpty()) null else
+                "Не удалось добавить вложения:\n" + result.errors.joinToString("\n")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            shareError = "Не удалось прочитать данные письма. Повторите действие «Поделиться»."
+        }
+        onShared(request)
     }
     LaunchedEffect(notificationRequest?.token,s.loaded) {
         val request=notificationRequest
@@ -353,10 +423,10 @@ private val Paper=Color(0xFFF8F9F6)
                     val editor=draft!!
                     val stored=s.messages.find{it.id==editor.id}
                     val active=editor.copy(forwarding=s.forwarding[editor.id]?:stored?.forwarding?:editor.forwarding)
-                    ComposeScreen(active,s,editorSession=editorSession,onChange={if(route=="compose" && draft?.id==it.id)draft=it},onBack={value->vm.saveDraft(value){if(route=="compose" && draft?.id==active.id){draft=null;goInbox()}}},
+                    key(active.id) { ComposeScreen(active,s,editorSession=editorSession,onChange={if(route=="compose" && draft?.id==it.id)draft=it},onBack={value->vm.saveDraft(value){if(route=="compose" && draft?.id==active.id){draft=null;goInbox()}}},
                         onDelete={vm.deleteDraft(active.id){if(route=="compose" && draft?.id==active.id){draft=null;goInbox()}}},onSend={value->vm.send(value){if(route=="compose" && draft?.id==active.id){draft=null;goInbox()}}},
                         onNoticeAnchor={anchor("compose",it)},onDefaultAccount=vm::setDefaultAccount,
-                        onRetryForward={vm.retryForward(active.id)},onRemoveForward={vm.removeForwardFile(active.id,it)})
+                        onRetryForward={vm.retryForward(active.id)},onRemoveForward={vm.removeForwardFile(active.id,it)}) }
                 }
                 route=="reader" -> {
                     val summary=s.messages.find{it.id==selected}

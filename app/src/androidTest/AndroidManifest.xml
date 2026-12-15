@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <provider android:name="ru.liftzip.mail.OrderFixtureProvider"
+            android:authorities="ru.liftzip.mail.test.orders"
+            android:grantUriPermissions="true" android:exported="true" />
+    </application>
+</manifest>
