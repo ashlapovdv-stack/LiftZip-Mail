@@ -159,8 +159,8 @@ jobs:
             adb shell am force-stop ru.liftzip.mail
             adb shell am instrument -w -e class ru.liftzip.mail.OrderShareDeviceTest ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > orders-share-check.txt
             cat orders-share-check.txt
-            grep -Fx 'OK (2 tests)' orders-share-check.txt
             adb exec-out run-as ru.liftzip.mail cat files/compose-shared-photo.png > compose-shared-photo.png
+            grep -Fx 'OK (2 tests)' orders-share-check.txt
             test -s compose-shared-photo.png
             adb shell am instrument -w -e class 'ru.liftzip.mail.ServerMailboxSearchDeviceTest,ru.liftzip.mail.MailScreensDeviceTest#inboxSearchShowsSentAndServerOnlyResultsAndClearingRestoresInbox' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mailbox-search-check.txt
             cat mailbox-search-check.txt

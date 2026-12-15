@@ -4,7 +4,7 @@ import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.*
-import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -114,10 +114,7 @@ class OrderShareDeviceTest {
                     ui.onNodeWithContentDescription("Удалить счёт.pdf").performClick()
                     ui.onNodeWithText("1 вложение", substring=true).assertExists()
                     ui.onNodeWithTag("draft-photo", useUnmergedTree=true).assertIsDisplayed()
-                    val bitmap = ui.onNodeWithTag("compose-screen").captureToImage().asAndroidBitmap()
-                    app.openFileOutput("compose-shared-photo.png", 0).use {
-                        check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
-                    }
+                    assertPhotoDrawn()
                     ui.onNodeWithContentDescription("Удалить 1.jpg").performClick()
                     ui.onNodeWithTag("draft-attachments").assertDoesNotExist()
                     ui.onNodeWithTag("compose-body").assertTextEquals(body)
@@ -135,6 +132,46 @@ class OrderShareDeviceTest {
                 }
             } finally {
                 runBlocking { repo.setDefaultAccount(original); repo.removeAccount(account.id); repo.removeAccount(second.id) }
+            }
+        }
+    }
+
+    // Check the rendered window as well as Compose semantics. PixelCopy of just the
+    // Compose layer can miss a scrolling parent around a hardware-accelerated WebView.
+    private fun assertPhotoDrawn() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        var last: android.graphics.Bitmap? = null
+        try {
+            ui.waitUntil(15000) {
+                val capture = automation.takeScreenshot() ?: return@waitUntil false
+                val frame = try { capture.copy(android.graphics.Bitmap.Config.ARGB_8888, false) }
+                    finally { capture.recycle() } ?: return@waitUntil false
+                last?.recycle()
+                last = frame
+                val pixels = IntArray(frame.width * frame.height)
+                frame.getPixels(pixels, 0, frame.width, 0, 0, frame.width, frame.height)
+                var gold = 0
+                var red = 0
+                var blue = 0
+                for (y in 0 until frame.height step 4) {
+                    for (x in 0 until frame.width step 4) {
+                        val pixel = pixels[y * frame.width + x]
+                        val r = android.graphics.Color.red(pixel)
+                        val g = android.graphics.Color.green(pixel)
+                        val b = android.graphics.Color.blue(pixel)
+                        if (r > 225 && g in 170..224 && b < 130) gold++
+                        if (r > 180 && g < 65 && b < 105) red++
+                        if (b > 190 && g in 80..160 && r < 80) blue++
+                    }
+                }
+                gold > 25 && red > 8 && blue > 8
+            }
+        } finally {
+            last?.let { frame ->
+                app.openFileOutput("compose-shared-photo.png", 0).use {
+                    check(frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                }
+                frame.recycle()
             }
         }
     }
