@@ -37,6 +37,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val ComposeActionBlue = Color(0xFF1976E8)
 
@@ -48,8 +50,13 @@ private val ComposeActionBlue = Color(0xFF1976E8)
     fun send()=session.flush(d){onChange(it);onSend(it)}
     val context=LocalContext.current
     val contactStore=remember(context.applicationContext){ContactStore(context.applicationContext)}
-    var showContacts by remember { mutableStateOf(false) }
-    var knownContacts by remember { mutableStateOf(contactStore.all()) }
+    var showContacts by remember(d.id) { mutableStateOf(false) }
+    var knownContacts by remember(contactStore) { mutableStateOf<List<MailContact>>(emptyList()) }
+    LaunchedEffect(contactStore, showContacts) {
+        if (!showContacts) knownContacts = withContext(Dispatchers.IO) { contactStore.all() }
+    }
+    DisposableEffect(contactStore) { onDispose { contactStore.close() } }
+    var confirmDelete by remember(d.id) { mutableStateOf(false) }
     var recipientEditing by remember { mutableStateOf(false) }
     var senderMenu by remember(d.id){mutableStateOf(false)}
     var more by remember(d.id){mutableStateOf(false)}
@@ -63,6 +70,17 @@ private val ComposeActionBlue = Color(0xFF1976E8)
     SystemBarIcons(forceLightSurface=true)
     val actionColors = IconButtonDefaults.iconButtonColors(
         contentColor=ComposeActionBlue, disabledContentColor=Color(0xFFB2B7BE))
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false }, containerColor = Color.White,
+        title = { Text("Удалить черновик?", style = MaterialTheme.typography.titleMedium) },
+        text = { Text("Текст письма и вложения будут удалены из черновиков.") },
+        confirmButton = {
+            TextButton(enabled = !s.busy, onClick = {
+                if (confirmDelete) { confirmDelete = false; onDelete() }
+            }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Отмена") } }
+    )
     if(confirmResend)AlertDialog(onDismissRequest={confirmResend=false},title={Text("Повторить отправку?")},text={Text("Результат предыдущей попытки неизвестен. Если письмо уже доставлено, получатель получит ещё одну копию.")},
         confirmButton={TextButton(onClick={confirmResend=false;send()}){Text("Отправить ещё раз")}},dismissButton={TextButton(onClick={confirmResend=false}){Text("Отмена")}})
     DisposableEffect(Unit){onDispose{onNoticeAnchor(null)}}
@@ -141,20 +159,22 @@ private val ComposeActionBlue = Color(0xFF1976E8)
             capturePhoto.launch(uri)
         }.onFailure { attachmentError="Не удалось открыть камеру";pendingCameraPath=null }
     }
-    if(showContacts) androidx.compose.ui.window.Dialog(onDismissRequest={showContacts=false},properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
+    if(showContacts) androidx.compose.ui.window.Dialog(onDismissRequest={showContacts=false},properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         Surface(Modifier.fillMaxSize(),color=Color.White) {
             ContactPicker(contactStore,onChoose={address->
                 val previous=d.to.trim()
                 onChange(d.copy(to=if(previous.isEmpty())address else previous.trimEnd(',', ';', ' ')+", "+address))
                 showContacts=false
-                knownContacts=contactStore.all()
-            },onClose={showContacts=false;knownContacts=contactStore.all()})
+            },onClose={showContacts=false})
         }
     }
     Scaffold(containerColor=Color.White,modifier=Modifier.testTag("compose-screen"),topBar={
         TopAppBar(title={},expandedHeight=48.dp,colors=TopAppBarDefaults.topAppBarColors(containerColor=Color.White),navigationIcon={
             IconButton(colors=actionColors,onClick={save()},enabled=!s.busy){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Сохранить черновик и закрыть")}
         },actions={
+            IconButton(colors=actionColors, onClick={confirmDelete=true}, enabled=!s.busy) {
+                Icon(Icons.Outlined.DeleteOutline,"Удалить черновик")
+            }
             Box {
                 IconButton(colors=actionColors,onClick={attachmentMenu=true},enabled=!s.busy){Icon(Icons.Outlined.AttachFile,"Добавить вложения")}
                 DropdownMenu(expanded=attachmentMenu,onDismissRequest={attachmentMenu=false},
@@ -175,7 +195,7 @@ private val ComposeActionBlue = Color(0xFF1976E8)
                 DropdownMenu(expanded=more,onDismissRequest={more=false}) {
                     DropdownMenuItem(text={Text("Сохранить черновик")},onClick={more=false;save()})
                     DropdownMenuItem(text={Text("Сделать ящиком по умолчанию")},onClick={more=false;onDefaultAccount(d.accountId)})
-                    DropdownMenuItem(text={Text("Удалить черновик")},onClick={more=false;onDelete()})
+                    DropdownMenuItem(text={Text("Удалить черновик")},enabled=!s.busy,onClick={more=false;confirmDelete=true})
                 }
             }
         })

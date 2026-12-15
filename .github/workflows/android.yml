@@ -17,7 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-  LIFTZIP_BASELINE_RUN: '49568235581'
+  LIFTZIP_BASELINE_RUN: '49572548834'
 
 jobs:
   build:
@@ -162,6 +162,12 @@ jobs:
             adb exec-out run-as ru.liftzip.mail cat files/compose-shared-photo.png > compose-shared-photo.png
             grep -Fx 'OK (2 tests)' orders-share-check.txt
             test -s compose-shared-photo.png
+            adb shell am instrument -w -e class 'ru.liftzip.mail.ComposeActionsDeviceTest,ru.liftzip.mail.ReaderDeviceTest#plainOrderKeepsSeparateLinesAndTheFinalComment' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > compose-actions-check.txt
+            cat compose-actions-check.txt
+            adb exec-out run-as ru.liftzip.mail cat files/contact-picker.png > contact-picker.png
+            adb exec-out cat /data/local/tmp/liftzip-ui-checks/plain-order.png > plain-order.png
+            grep -Fx 'OK (3 tests)' compose-actions-check.txt
+            test -s contact-picker.png
             adb shell am instrument -w -e class 'ru.liftzip.mail.VerticalDragDeviceTest,ru.liftzip.mail.ReaderZoomDeviceTest#verticalDragAdaptsToFingerSpeedBeforeRelease' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > vertical-drag-check.txt
             cat vertical-drag-check.txt
             grep -Fx 'OK (3 tests)' vertical-drag-check.txt
@@ -188,6 +194,9 @@ jobs:
             upgrade-check.txt
             orders-share-check.txt
             compose-shared-photo.png
+            compose-actions-check.txt
+            contact-picker.png
+            plain-order.png
             vertical-drag-check.txt
             mailbox-search-check.txt
             sent-quote-check.txt

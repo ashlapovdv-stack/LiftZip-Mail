@@ -176,10 +176,13 @@ class ReaderDeviceTest {
         assertEquals(1,matches(view,"Позвонить перед приездом."))
         rule.onNodeWithContentDescription("Оригинальный масштаб HTML").assertDoesNotExist()
         rule.runOnIdle{
-            // The reader uses 16px / 1.55 line height. Count explicit source lines,
-            // so a single wrapped paragraph cannot pass as a correctly laid out order.
+            // The editor and plain reader use 15px × 1.4. Check line breaks independently
+            // of visual wrapping, then verify the minimum rendered height.
             val lines=mime.text.trimEnd().lineSequence().count()
-            assertTrue("Explicit plain-text lines must survive layout",view.contentHeight>=lines*24)
+            val document=HtmlMail.document("",mime.text,emptyList())
+            val rendered=requireNotNull(org.jsoup.Jsoup.parse(document.html).selectFirst(".mail-plain"))
+            assertEquals(mime.text.trimEnd().lines(),rendered.wholeText().trimEnd().lines())
+            assertTrue("Explicit plain-text lines must survive layout",view.contentHeight>=lines*21)
             assertFalse("Plain text must wrap within the reader",view.canScrollHorizontally(1))
         }
         saveDeviceScreenshot(rule,"plain-order")

@@ -112,7 +112,7 @@ internal class ComposeEditorWebView(context: Context,val draftId: String,initial
         }.body().html()
         val csp="default-src 'none'; script-src 'nonce-$nonce'; style-src 'unsafe-inline'; img-src https://compose.liftzip.invalid/inline/; frame-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'"
         loadDataWithBaseURL("https://compose.liftzip.invalid/", """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="$csp"><style>
-          html,body{margin:0;padding:0;background:white;color:#303030;font:15px/1.4 sans-serif}
+          html,body{margin:0;padding:0;background:white;color:#303030;font:${HtmlMail.PLAIN_FONT}}
           #editor{box-sizing:border-box;min-height:280px;padding:16px;outline:none;overflow-wrap:anywhere}
           #editor:empty:before{content:'Текст письма';color:#777;pointer-events:none}
           #editor img{max-width:100%;height:auto} #editor table{max-width:100%!important}
