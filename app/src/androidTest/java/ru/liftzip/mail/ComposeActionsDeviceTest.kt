@@ -52,6 +52,51 @@ class ComposeActionsDeviceTest {
         rule.runOnIdle { assertEquals(1, deleted) }
     }
 
+    @Test fun newContactValidatesAddressesAndDeletionRequiresConfirmation() {
+        val book = ContactStore(app)
+        val name = "Ирина Миронова"
+        val emails = listOf("irina@example.com", "work@example.org")
+        val initial = book.all().map { it.id }.toSet()
+        check(book.all().none { it.name == name })
+        try {
+            openEditor()
+            rule.onNodeWithContentDescription("Адресная книга").performClick()
+            rule.onNodeWithContentDescription("Добавить контакт").performClick()
+            rule.onNodeWithContentDescription("Удалить контакт").assertDoesNotExist()
+            rule.onNodeWithTag("contact-name").performClick().performTextInput(name)
+            val addresses = rule.onNodeWithTag("contact-addresses")
+            addresses.performClick().performTextReplacement("invalid")
+            rule.onNodeWithText("Сохранить").assertIsDisplayed().performClick()
+            rule.onNodeWithText("Укажите имя и корректные адреса электронной почты").assertIsDisplayed()
+            addresses.performTextReplacement(emails.joinToString("\n"))
+            if (initial.isEmpty()) screenshot("contact-new.png")
+            rule.onNodeWithText("Сохранить").assertIsDisplayed().performClick()
+            rule.waitUntil(10_000) {
+                rule.onAllNodesWithContentDescription("Изменить контакт $name").fetchSemanticsNodes().isNotEmpty()
+            }
+            val saved = book.all().single { it.name == name }
+            assertEquals(emails, saved.emails)
+            rule.onNodeWithContentDescription("Изменить контакт $name").performClick()
+            rule.onNodeWithTag("contact-addresses").assertTextContains(emails.joinToString("\n"))
+            if (initial.isEmpty()) screenshot("contact-edit.png")
+            val trash = rule.onNodeWithContentDescription("Удалить контакт")
+            trash.assertIsDisplayed().performClick()
+            rule.onNodeWithText("Оставить").performClick()
+            assertTrue(book.all().any { it.id == saved.id })
+            trash.performClick()
+            rule.onNodeWithText("Удалить").performClick()
+            rule.waitUntil(10_000) {
+                rule.onAllNodesWithTag("contact-name").fetchSemanticsNodes().isEmpty() &&
+                    rule.onAllNodesWithContentDescription("Изменить контакт $name").fetchSemanticsNodes().isEmpty()
+            }
+            assertFalse(book.all().any { it.id == saved.id })
+            rule.runOnIdle { assertEquals("first@example.com", draft.to); assertEquals(0, deleted) }
+        } finally {
+            book.all().filter { it.id !in initial && it.name == name && it.emails == emails }.forEach { book.delete(it.id) }
+            book.close()
+        }
+    }
+
     @Test fun searchEditAndChooseOneOfSeveralAddresses() {
         val people = listOf(
             MailContact(name = "Анна Соколова", emails = listOf("anna@example.com")),

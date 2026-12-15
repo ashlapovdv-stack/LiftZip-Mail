@@ -29,15 +29,21 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private val ContactFieldColor = Color(0xFFF1F4F8)
+private val ContactFieldShape = RoundedCornerShape(12.dp)
 private val ContactSecondary = Color(0xFF657182)
 
 @Composable
@@ -122,45 +128,112 @@ internal fun ContactPicker(
     }
     if (creating || editing != null) {
         val original = editing
-        var name by remember(original?.id, creating) { mutableStateOf(original?.name.orEmpty()) }
-        var addresses by remember(original?.id, creating) {
-            mutableStateOf(original?.emails?.joinToString("\n").orEmpty())
-        }
-        AlertDialog(
-            onDismissRequest = { if (!saving) closeEditor() }, containerColor = Color.White,
-            title = { Text(if (original == null) "Новый контакт" else "Изменить контакт", style = title) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(name, { name = it }, Modifier.testTag("contact-name"),
-                        enabled = !saving, label = { Text("Имя") }, singleLine = true)
-                    OutlinedTextField(addresses, { addresses = it }, enabled = !saving,
-                        label = { Text("Электронная почта") }, supportingText = { Text("Каждый адрес с новой строки") })
-                    failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (original != null) TextButton(enabled = !saving, onClick = {
-                        update { store.delete(original.id) }
+        ContactEditor(
+            original = original, saving = saving, failure = failure,
+            onDismiss = { closeEditor() },
+            onInput = { failure = null },
+            onDelete = { if (original != null) update { store.delete(original.id) } },
+            onSave = { name, addresses ->
+                val emails = ContactAddresses.clean(addresses.lines())
+                if (name.isBlank() || emails.isEmpty() || emails.any {
+                        !android.util.Patterns.EMAIL_ADDRESS.matcher(it).matches()
                     }) {
-                        Icon(Icons.Outlined.DeleteOutline, null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Удалить контакт")
+                    failure = "Укажите имя и корректные адреса электронной почты"
+                } else {
+                    val contact = MailContact(original?.id ?: java.util.UUID.randomUUID().toString(),
+                        name.trim(), emails)
+                    update { store.save(contact) }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ContactEditor(
+    original: MailContact?, saving: Boolean, failure: String?,
+    onDismiss: () -> Unit, onInput: () -> Unit, onDelete: () -> Unit,
+    onSave: (String, String) -> Unit
+) {
+    var name by remember(original?.id) { mutableStateOf(original?.name.orEmpty()) }
+    var addresses by remember(original?.id) {
+        mutableStateOf(original?.emails?.joinToString("\n").orEmpty())
+    }
+    var confirmDelete by remember(original?.id) { mutableStateOf(false) }
+    val blue = MaterialTheme.colorScheme.primary
+    val title = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, lineHeight = 24.sp)
+    val inputStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 21.sp)
+    val fieldColors = TextFieldDefaults.colors(
+        focusedContainerColor = Color(0xFFEBF3FF), unfocusedContainerColor = ContactFieldColor,
+        disabledContainerColor = ContactFieldColor, focusedIndicatorColor = Color.Transparent,
+        unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
+        focusedLeadingIconColor = blue, unfocusedLeadingIconColor = blue,
+        unfocusedLabelColor = ContactSecondary, cursorColor = blue
+    )
+    Dialog(onDismissRequest = { if (!saving) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Surface(
+            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 420.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp), color = Color.White
+        ) {
+            Column(Modifier.padding(top = 6.dp, bottom = 10.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 18.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (original == null) "Новый контакт" else "Изменить контакт",
+                        style = title, modifier = Modifier.weight(1f))
+                    if (original != null) {
+                        IconButton(enabled = !saving, onClick = { confirmDelete = true }) {
+                            Icon(Icons.Outlined.DeleteOutline, "Удалить контакт", tint = blue)
+                        }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(enabled = !saving, onClick = {
-                    val emails = ContactAddresses.clean(addresses.lines())
-                    if (name.isBlank() || emails.isEmpty() || emails.any {
-                            !android.util.Patterns.EMAIL_ADDRESS.matcher(it).matches()
-                        }) {
-                        failure = "Укажите имя и корректные адреса электронной почты"
-                    } else {
-                        val contact = MailContact(original?.id ?: java.util.UUID.randomUUID().toString(),
-                            name.trim(), emails)
-                        update { store.save(contact) }
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    TextField(name, { name = it; onInput() },
+                        modifier = Modifier.fillMaxWidth().testTag("contact-name"),
+                        enabled = !saving, singleLine = true, textStyle = inputStyle,
+                        label = { Text("Имя") }, leadingIcon = { Icon(Icons.Outlined.Person, null) },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words,
+                            imeAction = ImeAction.Next),
+                        shape = ContactFieldShape, colors = fieldColors)
+                    Spacer(Modifier.height(10.dp))
+                    TextField(addresses, { addresses = it; onInput() },
+                        modifier = Modifier.fillMaxWidth().testTag("contact-addresses"),
+                        enabled = !saving, maxLines = 5, textStyle = inputStyle,
+                        label = { Text("Электронная почта") }, leadingIcon = { Icon(Icons.Outlined.Email, null) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        shape = ContactFieldShape, colors = fieldColors)
+                    Text(failure ?: "По одному адресу в строке",
+                        modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (failure == null) ContactSecondary else MaterialTheme.colorScheme.error)
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onDismiss, enabled = !saving) { Text("Отмена") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { onSave(name, addresses) }, enabled = !saving,
+                        shape = ContactFieldShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = blue, contentColor = Color.White)) {
+                        Text("Сохранить")
                     }
-                }) { Text("Сохранить") }
-            },
-            dismissButton = { TextButton(enabled = !saving, onClick = { closeEditor() }) { Text("Отмена") } }
-        )
+                }
+            }
+        }
+        if (confirmDelete && original != null) {
+            AlertDialog(onDismissRequest = { confirmDelete = false }, containerColor = Color.White,
+                shape = RoundedCornerShape(20.dp),
+                title = { Text("Удалить контакт?", style = title) },
+                text = { Text(original.name + "\n" + original.emails.joinToString("\n"),
+                    modifier = Modifier.verticalScroll(rememberScrollState()), style = inputStyle) },
+                confirmButton = {
+                    TextButton(enabled = !saving, onClick = {
+                        if (confirmDelete) { confirmDelete = false; onDelete() }
+                    }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Оставить") } })
+        }
     }
 }
 
@@ -175,7 +248,7 @@ private fun ContactSearch(query: String, onChange: (String) -> Unit, modifier: M
         keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
         modifier = modifier.fillMaxWidth().testTag("contact-search").semantics { contentDescription = "Поиск контактов" },
         decorationBox = { input ->
-            Row(Modifier.fillMaxWidth().background(Color(0xFFF1F4F8), RoundedCornerShape(12.dp))
+            Row(Modifier.fillMaxWidth().background(ContactFieldColor, ContactFieldShape)
                 .heightIn(min = 44.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Search, null, Modifier.size(21.dp), tint = ContactSecondary)
                 Box(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 8.dp)) {
