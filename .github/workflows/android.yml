@@ -17,7 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-  LIFTZIP_BASELINE_RUN: '49564029845'
+  LIFTZIP_BASELINE_RUN: '49568235581'
 
 jobs:
   build:
@@ -162,7 +162,7 @@ jobs:
             adb exec-out run-as ru.liftzip.mail cat files/compose-shared-photo.png > compose-shared-photo.png
             grep -Fx 'OK (2 tests)' orders-share-check.txt
             test -s compose-shared-photo.png
-            adb shell am instrument -w -e class 'ru.liftzip.mail.VerticalDragDeviceTest,ru.liftzip.mail.ReaderZoomDeviceTest#verticalDragGainsFifteenPercentBeforeRelease' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > vertical-drag-check.txt
+            adb shell am instrument -w -e class 'ru.liftzip.mail.VerticalDragDeviceTest,ru.liftzip.mail.ReaderZoomDeviceTest#verticalDragAdaptsToFingerSpeedBeforeRelease' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > vertical-drag-check.txt
             cat vertical-drag-check.txt
             grep -Fx 'OK (3 tests)' vertical-drag-check.txt
             adb shell am instrument -w -e class 'ru.liftzip.mail.ServerMailboxSearchDeviceTest,ru.liftzip.mail.MailScreensDeviceTest#inboxSearchShowsSentAndServerOnlyResultsAndClearingRestoresInbox' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mailbox-search-check.txt

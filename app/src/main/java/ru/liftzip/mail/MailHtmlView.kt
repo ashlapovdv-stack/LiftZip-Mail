@@ -142,6 +142,8 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
     private var velocity: VelocityTracker?=null
     private var startX=0f;private var startY=0f;private var lastY=0f
     private val verticalDrag=VerticalDrag()
+    private var sampleTime=0L
+    private var sampleY=0f
     private var dragging=false;private var zooming=false;private var flingY=0
     // Pinch owns the native touch stream; chrome is driven independently by scroll.
     private var pinchGestureActive=false
@@ -388,6 +390,7 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
                 fling.abortAnimation();removeCallbacks(animateFling)
                 velocity?.recycle();velocity=VelocityTracker.obtain();track(event)
                 verticalDrag.reset()
+                sampleTime=event.eventTime;sampleY=event.rawY
                 startX=event.rawX;startY=event.rawY;lastY=event.rawY;dragging=false;zooming=false
                 parent?.requestDisallowInterceptTouchEvent(true)
             }
@@ -395,6 +398,8 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
             MotionEvent.ACTION_MOVE->{
                 track(event)
                 if(!zooming && event.pointerCount==1) {
+                    verticalDrag.sample(sampleY-event.rawY,event.eventTime-sampleTime,resources.displayMetrics.density)
+                    sampleTime=event.eventTime;sampleY=event.rawY
                     val dy=startY-event.rawY
                     if(!dragging && abs(dy)>touch.scaledTouchSlop && abs(dy)>abs(startX-event.rawX)) {
                         dragging=true

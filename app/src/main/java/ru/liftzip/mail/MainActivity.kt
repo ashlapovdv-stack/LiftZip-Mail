@@ -40,7 +40,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -899,7 +898,7 @@ private val Paper=Color(0xFFF8F9F6)
         },list={bottomPadding->
                 PullToRefreshBox(isRefreshing=refreshing,state=pullState,onRefresh={if(!s.startupInbox && !refreshing){pullAccepted=true;pullGestureArmed=false;onRefresh()}},
                     indicator={PullRefreshHint(pullState.distanceFraction,refreshing,pullAccepted,pullGestureArmed,Modifier.align(Alignment.TopCenter))},modifier=Modifier.fillMaxSize()) {
-                    LazyColumn(Modifier.fillMaxSize().testTag("inbox-list").nestedScroll(scrollControls),state=memory.list,contentPadding=bottomPadding) {
+                    LazyColumn(Modifier.fillMaxSize().testTag("inbox-list").mailNestedScroll(scrollControls,scrollControls.drag),state=memory.list,contentPadding=bottomPadding) {
                         if(visible.isEmpty())item(key="empty") {Box(Modifier.fillMaxWidth().padding(vertical=30.dp),contentAlignment=Alignment.Center) {
                             Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(24.dp)) {
                                 if(visibleState.value==null || searchPending){CircularProgressIndicator();Text(if(query.isNotBlank())"Ищем письма…" else "Загружаем список…",Modifier.padding(top=12.dp));return@Column}
@@ -1184,7 +1183,7 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
             }
         }) {
         Column(Modifier.fillMaxSize().testTag("reader-viewport").onGloballyPositioned{scroll.viewportTop=it.positionInWindow().y.toInt();scroll.viewportHeight=it.size.height;MailZoomDiagnostics.record {"scrollViewport top=${scroll.viewportTop} height=${scroll.viewportHeight} outer=${outer.value} pinch=$pinchActive"}}
-            .nestedScroll(scroll.connection).verticalScroll(outer,enabled=!pinchActive)) {
+            .mailNestedScroll(scroll.connection,scroll.drag).verticalScroll(outer,enabled=!pinchActive)) {
             val prepared=currentContent
             if(prepared==null) {
                 messageHeader()

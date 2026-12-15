@@ -43,10 +43,11 @@ import androidx.compose.ui.unit.dp
 class InboxScrollConnection(private val controller: InboxChromeController,private val progress: MutableFloatState,private val bottomVisible: MutableState<Boolean>,
     private val forced: ()->Boolean,private val canPull: ()->Boolean,private val refreshing: ()->Boolean,
     private val onHide: ()->Unit,private val onPull: ()->Unit,private val listState: LazyListState?=null,private val fallbackRowHeight: Float=96f): NestedScrollConnection {
+    internal val drag=VerticalDrag()
     override fun onPreScroll(available: Offset,source: NestedScrollSource): Offset {
         val userInput=source==NestedScrollSource.UserInput
         if(userInput)controller.endFling()
-        val used=if(userInput && listState!=null)VerticalDrag.consume(available.y) { move(it,true) }
+        val used=if(userInput && listState!=null)drag.consume(available.y) { move(it,true) }
             else move(available.y,userInput)
         return Offset(0f,used)
     }
