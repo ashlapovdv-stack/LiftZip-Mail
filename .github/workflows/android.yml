@@ -17,7 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-  LIFTZIP_BASELINE_RUN: '49579207329'
+  LIFTZIP_BASELINE_RUN: '49584367667'
 
 jobs:
   build:
@@ -151,12 +151,17 @@ jobs:
             adb shell am force-stop --user 0 com.android.launcher3
             adb shell run-as ru.liftzip.mail mkdir -p files
             adb shell run-as ru.liftzip.mail touch files/upgrade-probe
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -e class ru.liftzip.mail.ReaderLinkDeviceTest ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > reader-links-before.txt
             adb shell am force-stop ru.liftzip.mail
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb shell run-as ru.liftzip.mail ls files/upgrade-probe > upgrade-check.txt
             adb shell dumpsys package ru.liftzip.mail | sed 's/^[[:space:]]*//' | grep -Fx "versionName=$(python3 -c 'import json; print(json.load(open("app/build/outputs/apk/debug/output-metadata.json"))["elements"][0]["versionName"])')" >> upgrade-check.txt
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am force-stop ru.liftzip.mail
+            adb shell am instrument -w -e class ru.liftzip.mail.ReaderLinkDeviceTest ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > reader-links-check.txt
+            cat reader-links-check.txt
+            grep -Fx 'OK (2 tests)' reader-links-check.txt
             adb shell am instrument -w -e class ru.liftzip.mail.OrderShareDeviceTest ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > orders-share-check.txt
             cat orders-share-check.txt
             adb exec-out run-as ru.liftzip.mail cat files/compose-shared-photo.png > compose-shared-photo.png
@@ -196,6 +201,8 @@ jobs:
           name: device-test-reports
           path: |
             upgrade-check.txt
+            reader-links-before.txt
+            reader-links-check.txt
             orders-share-check.txt
             compose-shared-photo.png
             compose-actions-check.txt

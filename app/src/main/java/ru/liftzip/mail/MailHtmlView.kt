@@ -1,6 +1,8 @@
 package ru.liftzip.mail
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
@@ -8,6 +10,9 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.net.http.SslError
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.VelocityTracker
@@ -16,6 +21,7 @@ import android.view.ViewGroup
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.OverScroller
+import android.widget.Toast
 import android.webkit.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
@@ -176,6 +182,7 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
             layoutAlgorithm=WebSettings.LayoutAlgorithm.NORMAL
             builtInZoomControls=true;displayZoomControls=false
         }
+        setOnLongClickListener { copyPressedLink() }
         CookieManager.getInstance().setAcceptThirdPartyCookies(this,false)
         webViewClient=object: WebViewClient() {
             override fun shouldInterceptRequest(view: WebView,request: WebResourceRequest): WebResourceResponse {
@@ -249,6 +256,46 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
             }
         }
     }
+
+    // Let Chromium detect the hold and hit-test the actual link, including after zoom.
+    // Returning false outside anchors keeps normal text selection available.
+    private fun copyPressedLink(): Boolean {
+        if (!live || !interactionEnabled || dragging || zooming || externalPinchActive) return false
+        val hit = hitTestResult ?: return false
+        return when (hit.type) {
+            WebView.HitTestResult.SRC_ANCHOR_TYPE -> copyLink(hit.extra)
+            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE, WebView.HitTestResult.EMAIL_TYPE -> {
+                // For linked images extra is the image source, not the destination.
+                val revision = documentRevision
+                val reply = Handler(Looper.getMainLooper()) { message ->
+                    if (live && interactionEnabled && revision == documentRevision && isAttachedToWindow) {
+                        copyLink(message.data.getString("url"))
+                    }
+                    true
+                }
+                requestFocusNodeHref(reply.obtainMessage())
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun copyLink(raw: String?): Boolean {
+        val target = raw?.let(HtmlMail::link) ?: return false
+        // Reader controls and the private image map are never clipboard targets.
+        if (target.startsWith(HtmlMail.ORIGIN, ignoreCase = true)) return false
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
+        try {
+            clipboard.setPrimaryClip(ClipData.newPlainText("Ссылка", target))
+            if (Build.VERSION.SDK_INT < 33) {
+                Toast.makeText(context, "Ссылка скопирована", Toast.LENGTH_SHORT).show()
+            }
+        } catch (_: SecurityException) {
+            Toast.makeText(context, "Не удалось скопировать ссылку", Toast.LENGTH_SHORT).show()
+        }
+        return true
+    }
+
     private fun restoreReadingAnchor(anchor: ReadingAnchor) {
         // A mode change can shrink the native extent below the saved zoomed
         // position. View.scrollTo does not enforce document bounds: restoring
