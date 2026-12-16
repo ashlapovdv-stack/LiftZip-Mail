@@ -113,7 +113,10 @@ import androidx.compose.ui.unit.sp
                             maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp, color = secondary)
                         if (preview.hasFiles) {
                             Spacer(Modifier.width(4.dp))
-                            Icon(Icons.Outlined.AttachFile, "Есть вложения", Modifier.size(16.dp), tint = secondary)
+                            // Keep the original line height even with a small system font.
+                            Icon(Icons.Outlined.AttachFile, "Есть вложения",
+                                Modifier.width(if (compact) 20.dp else 24.dp).height(16.dp).requiredSize(20.dp),
+                                tint = secondary)
                         }
                     }
                     if (!compact) {

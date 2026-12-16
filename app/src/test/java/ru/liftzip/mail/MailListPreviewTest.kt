@@ -1,6 +1,7 @@
 package ru.liftzip.mail
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MailListPreviewTest {
@@ -15,7 +16,8 @@ class MailListPreviewTest {
         val cached = forwarded.copy(body=source, previewOnly=true)
         assertEquals("Товар готов. Код АБ___01.", MailContent.listPreview(cached).text)
         assertEquals(source, cached.body)
-        assertEquals("2 КБ", MailContent.listPreview(forwarded).text.substringAfter(" · "))
+        assertEquals("1 вложение · 2 КБ", MailContent.listPreview(forwarded).text)
+        assertEquals("Товар готов. Код АБ___01.", MailContent.listPreview(cached.copy(body="--\n$source")).text)
         assertEquals("Передайте в отдел снабжения", MailContent.snippet("Передайте в отдел снабжения\n\n$source"))
     }
 
@@ -33,8 +35,8 @@ class MailListPreviewTest {
             "Груз принят. " + "Позиция 1. ".repeat(300)
         val full = forwarded.copy(body=original)
         val preview = MailContent.preview(full)
-        assertEquals(true, MailContent.listPreview(preview).text.startsWith("Груз принят."))
-        assertEquals(true, preview.body.length <= MailContent.PREVIEW_LENGTH)
+        assertTrue(MailContent.listPreview(preview).text.startsWith("Груз принят."))
+        assertTrue(preview.body.length <= MailContent.PREVIEW_LENGTH)
         assertEquals(original, MailContent.forStorage(preview, original).body)
         assertEquals("1 вложение · 2 КБ", MailContent.listPreview(full.copy(
             body=original.take(MailContent.PREVIEW_LENGTH), previewOnly=true)).text)

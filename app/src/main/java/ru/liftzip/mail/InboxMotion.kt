@@ -42,13 +42,16 @@ import androidx.compose.ui.unit.dp
 /** Distinguishes native fling deltas from unrelated programmatic positioning. */
 class InboxScrollConnection(private val controller: InboxChromeController,private val progress: MutableFloatState,private val bottomVisible: MutableState<Boolean>,
     private val forced: ()->Boolean,private val canPull: ()->Boolean,private val refreshing: ()->Boolean,
-    private val onHide: ()->Unit,private val onPull: ()->Unit,private val listState: LazyListState?=null,private val fallbackRowHeight: Float=96f): NestedScrollConnection {
+    private val onHide: ()->Unit,private val onPull: ()->Unit,private val listState: LazyListState?=null,private val fallbackRowHeight: Float=96f,
+    private val onTravel: (Float)->Unit={}): NestedScrollConnection {
     internal val drag=VerticalDrag()
     override fun onPreScroll(available: Offset,source: NestedScrollSource): Offset {
         val userInput=source==NestedScrollSource.UserInput
         if(userInput)controller.endFling()
         val used=if(userInput && listState!=null)drag.consume(available.y) { move(it,true) }
             else move(available.y,userInput)
+        // Direct drags can move the header or list entirely in this phase.
+        if (used != 0f && controller.follows(userInput)) onTravel(used)
         return Offset(0f,used)
     }
 
@@ -79,8 +82,9 @@ class InboxScrollConnection(private val controller: InboxChromeController,privat
     override fun onPostScroll(consumed: Offset,available: Offset,source: NestedScrollSource): Offset {
         val userInput=source==NestedScrollSource.UserInput
         val atTop=canPull()
-        if(controller.follows(userInput) && consumed.y!=0f && !forced()) {
-            updateBottom(consumed.y,forceVisible=consumed.y>0f && atTop)
+        if(controller.follows(userInput) && consumed.y!=0f) {
+            onTravel(consumed.y)
+            if (!forced()) updateBottom(consumed.y,forceVisible=consumed.y>0f && atTop)
         }
         if(userInput && available.y>0 && atTop && !refreshing() && controller.fraction>=1f)onPull()
         return Offset.Zero
