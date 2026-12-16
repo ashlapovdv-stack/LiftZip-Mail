@@ -115,11 +115,11 @@ import androidx.compose.ui.unit.sp
             Column {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (canReply) {
-                        ResponseButton(true, filled, stacked, enabled, onReply, Modifier.weight(1f))
-                        if (!filled) VerticalDivider(Modifier.height(26.dp), color = Color(0xFFDEE6EF))
-                    }
                     ResponseButton(false, filled, stacked, enabled, onForward, Modifier.weight(1.08f))
+                    if (canReply) {
+                        if (!filled) VerticalDivider(Modifier.height(26.dp), color = Color(0xFFDEE6EF))
+                        ResponseButton(true, filled, stacked, enabled, onReply, Modifier.weight(1f))
+                    }
                     if (!toolsBelow) controls()
                 }
                 if (toolsBelow) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, content = controls)
