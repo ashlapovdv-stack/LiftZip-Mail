@@ -9,11 +9,11 @@ import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
-/** The same outline and silhouettes are used in the toolbar and the labelled menu. */
-internal object SelectionIcons {
-    private fun outline(name: String, dot: Boolean = false, draw: PathBuilder.() -> Unit) =
+/** Shared silhouettes for the list, message actions and selection tools. */
+internal object MailIcons {
+    private fun outline(name: String, dot: Boolean = false, width: Float = 1.8f, draw: PathBuilder.() -> Unit) =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
-            path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f,
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = width,
                 strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) { draw() }
             if (dot) path(fill = SolidColor(Color.Black)) {
                 moveTo(19.5f, 2f)
@@ -23,6 +23,37 @@ internal object SelectionIcons {
             }
         }.build()
 
+    val blue = Color(0xFF1262D6)
+    val violet = Color(0xFF713AC6)
+    val gold = Color(0xFFE99C06)
+
+    private fun response(forward: Boolean) = outline(if (forward) "Forward" else "Reply", width = 2.25f) {
+        fun x(value: Float) = if (forward) 24f - value else value
+        moveTo(x(9f), 5f); lineTo(x(3f), 11f); lineTo(x(9f), 17f)
+        moveTo(x(3f), 11f); lineTo(x(13.5f), 11f)
+        curveTo(x(18.5f), 11f, x(21f), 14f, x(21f), 19f)
+    }
+
+    val reply = response(false)
+    val forward = response(true)
+    val download = outline("SaveAttachment") {
+        moveTo(12f, 3f); lineTo(12f, 15f)
+        moveTo(7.5f, 10.5f); lineTo(12f, 15f); lineTo(16.5f, 10.5f)
+        moveTo(3f, 15f); lineTo(3f, 18f); curveTo(3f, 20f, 4f, 21f, 6f, 21f)
+        lineTo(18f, 21f); curveTo(20f, 21f, 21f, 20f, 21f, 18f); lineTo(21f, 15f)
+    }
+    val star = outline("Star") {
+        moveTo(12f, 2.5f); lineTo(15f, 8.6f); lineTo(21.8f, 9.6f)
+        lineTo(16.9f, 14.4f); lineTo(18.1f, 21.1f); lineTo(12f, 17.9f)
+        lineTo(5.9f, 21.1f); lineTo(7.1f, 14.4f); lineTo(2.2f, 9.6f)
+        lineTo(9f, 8.6f); close()
+    }
+    val scale = outline("OriginalSize") {
+        moveTo(3f, 9f); lineTo(3f, 4f); lineTo(8f, 4f)
+        moveTo(16f, 4f); lineTo(21f, 4f); lineTo(21f, 9f)
+        moveTo(21f, 15f); lineTo(21f, 20f); lineTo(16f, 20f)
+        moveTo(8f, 20f); lineTo(3f, 20f); lineTo(3f, 15f)
+    }
     val selectAll = outline("SelectAll") {
         moveTo(16.5f, 14f); lineTo(16.5f, 19f)
         curveTo(16.5f, 20.4f, 15.4f, 21.5f, 14f, 21.5f); lineTo(5f, 21.5f)

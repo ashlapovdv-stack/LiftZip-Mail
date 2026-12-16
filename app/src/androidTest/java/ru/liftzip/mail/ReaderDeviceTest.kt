@@ -44,8 +44,10 @@ class ReaderDeviceTest {
         if(root is ViewGroup)for(i in 0 until root.childCount)webView(root.getChildAt(i))?.let{return it}
         return null
     }
+    private var replies=0
+    private var forwards=0
     @Composable private fun reader(m: MailItem=message) {
-        ReaderScreen(m,null,false,emptyList(),emptySet(),{},{},{error("No inline images")},{},{},{},{},{},{})
+        ReaderScreen(m,null,false,emptyList(),emptySet(),{},{},{error("No inline images")},{},{},{},{},{replies++},{forwards++})
     }
     // The unified HTML reader renders both the current reply and quoted history
     // in the same native view. There must never be a second citation WebView.
@@ -681,8 +683,9 @@ class ReaderDeviceTest {
         rule.onNodeWithText("Длинное письмо").assertIsNotDisplayed()
         rule.onNodeWithText("Вложения").assertIsNotDisplayed()
         rule.onNodeWithContentDescription("Показать изображения").assertIsDisplayed()
-        assertTrue("Image action must stay above reply",rule.onNodeWithContentDescription("Показать изображения").fetchSemanticsNode().boundsInRoot.bottom < rule.onNodeWithContentDescription("Ответить или переслать").fetchSemanticsNode().boundsInRoot.top)
-        rule.onNodeWithContentDescription("Ответить или переслать").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Ответить на письмо").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Переслать письмо").assertDoesNotExist()
+        assertTrue("Image action must stay above reset",rule.onNodeWithContentDescription("Показать изображения").fetchSemanticsNode().boundsInRoot.bottom < rule.onNodeWithContentDescription("Вернуть исходный масштаб").fetchSemanticsNode().boundsInRoot.top)
         rule.runOnIdle{
             assertSame(view,webView())
             val location=IntArray(2);view.getLocationOnScreen(location)
@@ -835,8 +838,10 @@ class ReaderDeviceTest {
         rule.onRoot().performTouchInput{down(center);up()}
         rule.runOnIdle{view.scrollContent(Int.MAX_VALUE);assertFalse(view.canScrollVertically(1))}
         rule.onRoot().performTouchInput{swipe(center,center+Offset(0f,-450f),600)}
-        rule.waitForIdle();rule.onNodeWithContentDescription("Ответить или переслать").assertIsDisplayed().performClick()
-        rule.onNodeWithText("Переслать").assertIsDisplayed();rule.onNodeWithContentDescription("Закрыть действия").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed().assertHasClickAction()
+        rule.onNodeWithContentDescription("Переслать письмо").assertIsDisplayed().assertHasClickAction()
+        rule.onNodeWithContentDescription("Закрыть действия").assertDoesNotExist()
         saveDeviceScreenshot(rule,"html-long")
         rule.runOnIdle{view.scrollContent(Int.MIN_VALUE)}
         // Returning also traverses the footer and header, which together exceed 500 physical
@@ -855,7 +860,7 @@ class ReaderDeviceTest {
             rule.runOnIdle{assertNull(previous.parent);visible.value=true}
             val next=loaded();assertNotSame(previous,next)
         }
-        rule.onNodeWithContentDescription("Ответить или переслать").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed()
     }
     @Test fun coldReaderPreparationKeepsNativeViewsOnTheMainLooper() {
         var current by mutableStateOf<MailItem?>(null)
@@ -894,11 +899,10 @@ class ReaderDeviceTest {
         rule.onNodeWithText(body).performScrollTo().assertIsDisplayed()
         rule.onAllNodesWithContentDescription("Предыдущие сообщения: 1").assertCountEquals(0)
         rule.runOnIdle{assertNull(webView())}
-        rule.onNodeWithContentDescription("Ответить или переслать").performClick()
-        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed().assertHasClickAction()
-        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        rule.waitUntil(5_000){rule.onAllNodesWithContentDescription("Ответить на письмо").fetchSemanticsNodes().isEmpty()}
-        rule.onAllNodesWithContentDescription("Ответить на письмо").assertCountEquals(0)
+        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription("Переслать письмо").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.runOnIdle { assertEquals(1,replies);assertEquals(1,forwards) }
+        rule.onNodeWithContentDescription("Закрыть действия").assertDoesNotExist()
     }
     @Test fun collapsedHtmlHistoryRemainsReadableAfterRendererCrash() {
         assertCompleteFallbackAfterHistoryCrash(expanded=false)
@@ -917,11 +921,10 @@ class ReaderDeviceTest {
         rule.runOnIdle{view.loadUrl("chrome://crash")}
         rule.waitUntil(15_000){rule.onAllNodesWithText("Показываем текстовую версию письма").fetchSemanticsNodes().isNotEmpty()}
         rule.onNodeWithText("Текст после сбоя просмотрщика").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Ответить или переслать").performClick()
-        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed().assertHasClickAction()
-        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        rule.waitUntil(5_000){rule.onAllNodesWithContentDescription("Ответить на письмо").fetchSemanticsNodes().isEmpty()}
-        rule.onAllNodesWithContentDescription("Ответить на письмо").assertCountEquals(0)
+        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription("Переслать письмо").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.runOnIdle { assertEquals(1,replies);assertEquals(1,forwards) }
+        rule.onNodeWithContentDescription("Закрыть действия").assertDoesNotExist()
         rule.runOnIdle{assertNull(webView())}
         saveDeviceScreenshot(rule,"html-fallback")
     }

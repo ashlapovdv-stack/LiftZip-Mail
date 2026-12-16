@@ -271,7 +271,7 @@ class MessageFlowDeviceTest {
         assertEquals("The same message must return to the same screen position",top,rule.onNodeWithTag("mail-row:$id").fetchSemanticsNode().boundsInRoot.top,2f)
     }
 
-    @Test fun readerUsesWhiteBackgroundAndFloatingActionsStayFixed() {
+    @Test fun readerUsesWhiteBackgroundAndDirectActionsStayFixed() {
         var replies=0;var forwards=0
         val m=mail.copy(body=(1..100).joinToString("\n"){"Строка письма $it"})
         rule.setContent {MailTheme(MailStyle.COZY){ReaderScreen(m,account,false,emptyList(),emptySet(),onBack={},onStar={},onInline={error("unused")},onLink={},onDownload={},onOpenAttachment={},onOpenLocal={},onReply={replies++},onForward={forwards++})}}
@@ -279,13 +279,11 @@ class MessageFlowDeviceTest {
         val pixels=rule.onRoot().captureToImage().toPixelMap()
         val canvas=pixels[2,pixels.height/2]
         assertTrue("Reader background must be white",canvas.red>0.98f && canvas.green>0.98f && canvas.blue>0.98f)
-        val top=rule.onNodeWithContentDescription("Ответить или переслать").fetchSemanticsNode().boundsInRoot.top
+        val top=rule.onNodeWithContentDescription("Ответить на письмо").fetchSemanticsNode().boundsInRoot.top
         rule.onRoot().performTouchInput{swipe(center,center+Offset(0f,-500f),600)};rule.waitForIdle()
-        assertEquals(top,rule.onNodeWithContentDescription("Ответить или переслать").fetchSemanticsNode().boundsInRoot.top,1f)
-        rule.onNodeWithContentDescription("Ответить или переслать").performClick()
+        assertEquals(top,rule.onNodeWithContentDescription("Ответить на письмо").fetchSemanticsNode().boundsInRoot.top,1f)
         rule.onNodeWithText("Переслать").assertIsDisplayed().performClick()
         rule.runOnIdle{assertEquals(1,forwards)}
-        rule.onNodeWithContentDescription("Ответить или переслать").performClick()
         rule.onNodeWithText("Ответить").assertIsDisplayed().performClick()
         rule.runOnIdle{assertEquals(1,replies)}
     }

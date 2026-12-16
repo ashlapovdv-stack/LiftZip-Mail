@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -65,7 +64,9 @@ import kotlinx.coroutines.withContext
                 }
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Text(file.name,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
-                    if(onDownload!=null)IconButton(onClick={onDownload(file)},enabled=enabled && !preparing,modifier=Modifier.size(32.dp)) {Icon(Icons.Outlined.Download,"Сохранить ${file.name}",Modifier.size(18.dp))}
+                    if(onDownload!=null)IconButton(onClick={onDownload(file)},enabled=enabled && !preparing,
+                        colors=IconButtonDefaults.iconButtonColors(contentColor=MailIcons.blue),
+                        modifier=Modifier.size(40.dp)) {Icon(MailIcons.download,"Сохранить ${file.name}",Modifier.size(20.dp))}
                 }
             }
         }
