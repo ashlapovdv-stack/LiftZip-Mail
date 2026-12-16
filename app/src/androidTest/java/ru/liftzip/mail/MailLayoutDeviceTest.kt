@@ -196,17 +196,22 @@ class MailLayoutDeviceTest {
         val forward = rule.onNodeWithContentDescription("Переслать письмо")
         rule.waitUntil(30_000) { rule.onAllNodesWithTag("mail-body").fetchSemanticsNodes().isNotEmpty() &&
             rule.onAllNodesWithTag("reader-opening-progress").fetchSemanticsNodes().isEmpty() }
-        for (choice in MailLayout.entries) {
+        for ((index, choice) in MailLayout.entries.withIndex()) {
             rule.runOnIdle { layout = choice }
             rule.onNodeWithTag("reader-account").assertIsDisplayed()
             rule.onNodeWithText(account.name).assertIsDisplayed()
             if (choice == MailLayout.LABELS) rule.onNodeWithText("Входящие").assertIsDisplayed()
             reply.assertIsDisplayed().assertIsEnabled()
             forward.assertIsDisplayed().assertIsEnabled()
-            assertTrue(reply.fetchSemanticsNode().boundsInRoot.right <= forward.fetchSemanticsNode().boundsInRoot.left)
+            assertTrue(forward.fetchSemanticsNode().boundsInRoot.right <= reply.fetchSemanticsNode().boundsInRoot.left)
             saveDeviceScreenshot(rule, if(choice == MailLayout.BY_DATE) "mail-reader-date" else "mail-reader-labels")
-            reply.performClick()
             forward.performClick()
+            rule.runOnIdle {
+                assertEquals(index + 1, forwards)
+                assertEquals(index, replies)
+            }
+            reply.performClick()
+            rule.runOnIdle { assertEquals(index + 1, replies) }
             rule.onNodeWithContentDescription("Закрыть действия").assertDoesNotExist()
         }
         if (android.os.Build.VERSION.SDK_INT >= 29) {
