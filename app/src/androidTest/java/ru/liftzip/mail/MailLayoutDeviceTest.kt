@@ -119,9 +119,13 @@ class MailLayoutDeviceTest {
         val messages = (0..24).map { index ->
             base.copy(id="row-$index", uid=index+1L, date=base.date-index*60000L, unread=index==2,
                 subject="Документы по заявке № ${index+1}",
-                body=if (index==0) "-------- Пересылаемое сообщение --------\nОт: Сервис\nТема: Заказ\n\nЗаказ собран"
-                     else "Согласовали дату отгрузки.",
-                attachments=if (index==0) files else emptyList())
+                body=when (index) {
+                    0 -> "-------- Пересылаемое сообщение --------\nОт: Сервис\nТема: Заказ\n\nЗаказ собран"
+                    1 -> "Получено.\n\nOn Tue, 3 Nov 2026, Service <service@example.org> wrote:\n> Запрос"
+                    2 -> "12 × 6,50 = 78\n\nчетверг, 5 ноября 2026 г. в 14:30 +03:00 от Склад <stock@example.org>:\n> Запрос"
+                    else -> "Согласовали дату отгрузки."
+                },
+                starred=index==2, attachments=if (index==0 || index==2) files else emptyList())
         }
         val state = UiState(loaded=true,style=MailStyle.FOREST,autoHidePanels=false,
             accounts=listOf(account),messages=messages)
@@ -144,6 +148,8 @@ class MailLayoutDeviceTest {
         val next = rule.onNodeWithTag("mail-row:row-1")
         rule.waitUntil(10_000) { first.isDisplayed() }
         rule.onNodeWithText("Заказ собран",useUnmergedTree=true).assertIsDisplayed()
+        rule.onNodeWithText("Получено.",useUnmergedTree=true).assertIsDisplayed()
+        rule.onNodeWithText("12 × 6,50 = 78",useUnmergedTree=true).assertIsDisplayed()
         val height = first.fetchSemanticsNode().boundsInRoot.height
         assertEquals(height,next.fetchSemanticsNode().boundsInRoot.height,1f)
         val pinned = bottom.fetchSemanticsNode().boundsInRoot
