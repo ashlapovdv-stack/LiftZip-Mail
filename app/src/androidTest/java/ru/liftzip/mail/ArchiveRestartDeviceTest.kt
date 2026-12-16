@@ -94,9 +94,24 @@ class ArchiveRestartDeviceTest {
                 SSLContext.setDefault(peer.tlsContext)
                 try {
                     val shell = InstrumentationRegistry.getInstrumentation().uiAutomation
-                    ParcelFileDescriptor.AutoCloseInputStream(shell.executeShellCommand("svc wifi enable")).use { it.readBytes() }
-                    withTimeout(100_000) {
-                        app.repository.archiveStatus.first { it.accounts[accountId]?.ready == true }
+                    // Finish the offline part only after the fixture's TLS peer is ready.
+                    // Resume with mobile data disabled, as in the actual Wi-Fi-only setting.
+                    for (command in listOf("cmd connectivity airplane-mode disable", "svc data disable", "svc wifi enable")) {
+                        ParcelFileDescriptor.AutoCloseInputStream(shell.executeShellCommand(command)).use { it.readBytes() }
+                    }
+                    try {
+                        withTimeout(100_000) {
+                            while (!ArchiveNetwork.allowed(app)) delay(100)
+                            app.repository.archiveStatus.first { it.accounts[accountId]?.ready == true }
+                        }
+                    } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+                        val status = app.repository.archiveStatus.value
+                        val work = manager.getWorkInfoById(id).get(10, TimeUnit.SECONDS)
+                        val progress = status.accounts[accountId]
+                        throw AssertionError("Archive after reboot: wifi=${ArchiveNetwork.allowed(app)}, " +
+                            "work=${work?.state}, attempts=${work?.runAttemptCount}, " +
+                            "enabled=${status.enabled}, saved=${progress?.saved}/${progress?.total}, " +
+                            "failed=${progress?.failed}, peer=${peer.problem.get()?.javaClass?.simpleName}", timeout)
                     }
                     LocalStore(app).use { db ->
                         assertEquals(2, db.archive.progress().getValue(accountId).saved)

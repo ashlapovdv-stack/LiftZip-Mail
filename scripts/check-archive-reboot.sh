@@ -24,7 +24,11 @@ phase() {
     timeout 150s adb shell am instrument -w -e class ru.liftzip.mail.ArchiveRestartDeviceTest \
         -e archiveRestartPhase "$1" ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner |
         tr -d '\r' | tee "archive-reboot-$1.txt"
-    grep -Fx 'OK (1 test)' "archive-reboot-$1.txt"
+    if ! grep -Fx 'OK (1 test)' "archive-reboot-$1.txt"; then
+        adb shell cmd connectivity airplane-mode
+        adb shell dumpsys connectivity | grep -E 'Active default network:|NetworkAgentInfo\{' | cut -c1-160 || true
+        return 1
+    fi
 }
 
 phase prepare

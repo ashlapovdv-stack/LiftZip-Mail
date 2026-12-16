@@ -476,7 +476,11 @@ class ReaderZoomDeviceTest {
         rule.setContent{MailTheme{reader(wide)}}
         val view=loaded()
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
-        history.performScrollTo().assertIsDisplayed().performClick()
+        // This fixture fits on screen. Use the actual target instead of scrolling
+        // via find-in-page, which selects text before the scale test starts.
+        history.assertExpanded(false)
+        val target = rule.paintedHistoryCapsule()
+        rule.onRoot().performTouchInput { click(target) }
         history.assertExpanded(true)
         rule.waitUntil(30_000){var ready=false;rule.runOnUiThread{ready=view.interactionEnabled && view.progress==100};ready}
         var generation=0L

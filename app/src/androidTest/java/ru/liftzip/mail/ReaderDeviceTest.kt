@@ -77,34 +77,8 @@ class ReaderDeviceTest {
         rule.runOnIdle{view.setFindListener(null);view.clearMatches()}
         return found
     }
-    // These fixtures have no other grey fill in the left quarter of the reader.
-    private fun paintedHistoryCapsule(): Offset {
-        val root = rule.onRoot()
-        var target: Offset? = null
-        rule.waitUntil(15_000) {
-            val pixels = root.captureToImage().toPixelMap()
-            find@ for (y in pixels.height / 5 until pixels.height * 3 / 4 step 2) {
-                for (x in 0 until pixels.width / 4 - 8 step 2) {
-                    val solid = (0..8 step 2).all { dx ->
-                        (0..4 step 2).all { dy ->
-                            val pixel = pixels[x + dx, y + dy]
-                            kotlin.math.abs(pixel.red - 230f / 255f) < 0.005f &&
-                                kotlin.math.abs(pixel.green - pixel.red) < 0.005f &&
-                                kotlin.math.abs(pixel.blue - pixel.red) < 0.005f
-                        }
-                    }
-                    if (solid) {
-                        target = Offset(x + 4f, y + 2f)
-                        break@find
-                    }
-                }
-            }
-            target != null
-        }
-        return checkNotNull(target)
-    }
     private fun tapPaintedHistoryCapsule() {
-        val target = paintedHistoryCapsule()
+        val target = rule.paintedHistoryCapsule()
         rule.onRoot().performTouchInput { click(target) }
     }
     private fun changeHistory(
@@ -649,7 +623,7 @@ class ReaderDeviceTest {
             val presented=java.util.concurrent.atomic.AtomicBoolean(false)
             rule.runOnUiThread { view.afterVisualLayout { presented.set(true) } }
             rule.waitUntil(15_000){presented.get()}
-            return paintedHistoryCapsule().y
+            return rule.paintedHistoryCapsule().y
         }
         val original=visibleTop()
         var initialHeight=0
@@ -904,7 +878,7 @@ class ReaderDeviceTest {
         val view=loaded()
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
         history.assertExpanded(false)
-        paintedHistoryCapsule()
+        rule.paintedHistoryCapsule()
         if(expanded) {
             changeHistory(view,history,true,::tapPaintedHistoryCapsule)
             assertEquals("The old text must be visible once before the crash",1,matches(view,"Старое письмо до сбоя"))
@@ -1022,7 +996,7 @@ class ReaderDeviceTest {
         val quote=unifiedHistoryView()
         assertEquals(1,matches(quote,"Тест HTML-письма"));assertEquals(1,matches(quote,"Контактор"))
         assertEquals(1,matches(main,"Контактор"))
-        paintedHistoryCapsule()
+        rule.paintedHistoryCapsule()
         saveDeviceScreenshot(rule,"rich-reply-expanded")
         var generation=0L;rule.runOnIdle{generation=quote.documentGeneration()}
         rule.onNodeWithContentDescription("Оригинальный масштаб HTML").performClick()
@@ -1032,7 +1006,7 @@ class ReaderDeviceTest {
             assertFalse(quote.settings.javaScriptEnabled)
             assertTrue("Original width must be available to pan",quote.canScrollHorizontally(1))
         }
-        paintedHistoryCapsule()
+        rule.paintedHistoryCapsule()
         saveDeviceScreenshot(rule,"rich-reply-original")
         rule.onNodeWithContentDescription("Подогнать HTML по ширине").performClick()
         rule.onNodeWithContentDescription("Оригинальный масштаб HTML").assertExists()
