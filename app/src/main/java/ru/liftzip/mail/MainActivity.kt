@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.*
@@ -760,10 +761,10 @@ private val Paper=Color(0xFFF8F9F6)
     val canSpam=selected.isNotEmpty() && selectedRows.all{SpamRules.eligible(it,false)}
     val canRestore=selectedRows.isNotEmpty() && selectedRows.size==selected.size && selectedRows.all{SpamRules.eligible(it,true)}
     val selectionActions=buildList {
-        add(SelectionAction("Выбрать все загруженные",Icons.Outlined.SelectAll,::selectAll))
-        add(SelectionAction("Отметить прочитанными",Icons.Outlined.MarkEmailRead){mark(false)})
-        add(SelectionAction("Отметить непрочитанными",Icons.Outlined.MarkEmailUnread){mark(true)})
-        if(canSpam)add(SelectionAction("В спам",Icons.Outlined.Report){spam(false)})
+        add(SelectionAction("Выбрать все загруженные",SelectionIcons.selectAll,::selectAll))
+        add(SelectionAction("Отметить прочитанными",SelectionIcons.read){mark(false)})
+        add(SelectionAction("Отметить непрочитанными",SelectionIcons.unread){mark(true)})
+        if(canSpam)add(SelectionAction("В спам",SelectionIcons.spam){spam(false)})
         if(canRestore)add(SelectionAction("Не спам · во Входящие",Icons.Outlined.MoveToInbox){spam(true)})
     }
     deleting?.let{ids->
@@ -812,8 +813,8 @@ private val Paper=Color(0xFFF8F9F6)
         InboxViewport(fraction=chromeFraction,bottomVisible=bottomVisible,onHeaderMeasured=chrome::measureHeader,onPanelsMeasured={panelMetrics.value=it},endInset=safeBottom,nearEnd=nearEndValue,
             modifier=Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),header={
             Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).testTag("inbox-header")) {
-                if(selectionMode)TopAppBar(modifier=if(style==MailStyle.STANDARD)Modifier else Modifier.height(DecorativeHeaderHeight),
-                    windowInsets=WindowInsets(0,0,0,0),title={}) else if(style!=MailStyle.STANDARD)DecorativeHeader(viewedFolders.firstOrNull()?.takeIf{serverPath!=null}?.title?:folder.label,
+                if(selectionMode)Spacer(Modifier.height(if(style==MailStyle.STANDARD)64.dp else DecorativeHeaderHeight))
+                else if(style!=MailStyle.STANDARD)DecorativeHeader(viewedFolders.firstOrNull()?.takeIf{serverPath!=null}?.title?:folder.label,
                     current?.let{it.name+if(!it.enabled)" · выключен"else ""}?:"Все ящики",{scope.launch{drawer.open()}})
                 else TopAppBar(windowInsets=WindowInsets(0,0,0,0),title={Column{Text(viewedFolders.firstOrNull()?.takeIf{serverPath!=null}?.title?:folder.label,fontWeight=FontWeight.Bold);Text((current?.name?:"Все ящики")+if(current?.enabled==false)" · выключен" else "",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}},
                     navigationIcon={IconButton(onClick={scope.launch{drawer.open()}}){Icon(Icons.Outlined.Menu,"Выбрать ящик")}})
@@ -821,20 +822,14 @@ private val Paper=Color(0xFFF8F9F6)
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
                         // Preserve the header's measured space when the compact
                         // selection strip occupies part of the filter controls.
-                        val covered=selectionMode && !selectionActionsFitInline(maxWidth,selectionActions.size,density.fontScale) &&
-                            (style==MailStyle.STANDARD || maxWidth<48.dp*selectionActions.size+16.dp)
+                        val covered=selectionMode && !selectionActionsFitInline(maxWidth,selectionActions.size,density.fontScale,selected.size)
                         val visibility=if(covered)Modifier.alpha(0f).clearAndSetSemantics{} else Modifier
                         Column(Modifier.fillMaxWidth().then(visibility)) {
                             Box(Modifier.fillMaxWidth().height(2.dp)) {
                                 if(s.busy || refreshing || searchPending)LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).semantics{contentDescription="Обновление почты"})
                             }
                             if(!s.notificationAccess.canPost)TextButton(onClick=onDelivery,enabled=!covered,modifier=Modifier.fillMaxWidth()){Icon(Icons.Outlined.NotificationsOff,null);Spacer(Modifier.width(8.dp));Text("Уведомления выключены · настроить")}
-                            OutlinedTextField(value=query,onValueChange={query=it},enabled=!s.startupInbox && !covered,placeholder={Text("Поиск писем")},leadingIcon={Icon(Icons.Outlined.Search,null)},trailingIcon={if(query.isNotEmpty())IconButton(onClick={query=""},enabled=!covered){Icon(Icons.Outlined.Close,"Очистить поиск")}},
-                                singleLine=true,shape=RoundedCornerShape(if(style==MailStyle.STANDARD)18.dp else 32.dp),
-                                colors=if(style==MailStyle.STANDARD)OutlinedTextFieldDefaults.colors()else OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor=MaterialTheme.colorScheme.surfaceContainer,unfocusedContainerColor=MaterialTheme.colorScheme.surfaceContainer,
-                                    focusedBorderColor=Color.Transparent,unfocusedBorderColor=Color.Transparent),
-                                modifier=Modifier.fillMaxWidth().padding(horizontal=if(style==MailStyle.STANDARD)18.dp else 14.dp,vertical=4.dp).heightIn(min=52.dp))
+                            InboxSearchField(query,{query=it},enabled=!s.startupInbox && !covered)
                             if(s.notificationAccess.backgroundRestricted || s.notificationAccess.dataRestricted || s.notificationAccess.standbyRestricted || s.poll.backgroundMinutes==0)
                                 TextButton(onClick=onDelivery,enabled=!covered,modifier=Modifier.fillMaxWidth()){Text("Фоновая проверка ограничена · настроить")}
                         }
@@ -926,6 +921,39 @@ private val Paper=Color(0xFFF8F9F6)
     }
 }
 
+@Composable private fun InboxSearchField(query: String, onChange: (String) -> Unit, enabled: Boolean) {
+    val interaction = remember { MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
+    val standard = LocalMailStyle.current == MailStyle.STANDARD
+    val textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp)
+    BasicTextField(
+        value = query, onValueChange = onChange, enabled = enabled, singleLine = true,
+        interactionSource = interaction, cursorBrush = SolidColor(colors.primary),
+        textStyle = textStyle.copy(color = colors.onSurface),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp).heightIn(min = 48.dp)
+    ) { input ->
+        OutlinedTextFieldDefaults.DecorationBox(
+            value = query, innerTextField = input, enabled = enabled, singleLine = true,
+            visualTransformation = VisualTransformation.None, interactionSource = interaction,
+            placeholder = { Text("Поиск писем", style = textStyle) },
+            leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(21.dp)) },
+            trailingIcon = if (query.isEmpty()) null else ({
+                IconButton(onClick = { onChange("") }, enabled = enabled) { Icon(Icons.Outlined.Close, "Очистить поиск") }
+            }),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            container = {
+                OutlinedTextFieldDefaults.Container(
+                    enabled = enabled, isError = false, interactionSource = interaction,
+                    shape = RoundedCornerShape(if (standard) 16.dp else 24.dp),
+                    colors = if (standard) OutlinedTextFieldDefaults.colors() else OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colors.surfaceContainer, unfocusedContainerColor = colors.surfaceContainer,
+                        focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent)
+                )
+            }
+        )
+    }
+}
+
 private fun serverFolderIcon(role: FolderRole)=when(role){FolderRole.INBOX->Icons.Outlined.Inbox;FolderRole.SENT->Icons.AutoMirrored.Outlined.Send;FolderRole.DRAFTS->Icons.Outlined.Drafts;FolderRole.TRASH->Icons.Outlined.DeleteOutline;FolderRole.JUNK->Icons.Outlined.Report;FolderRole.ARCHIVE->Icons.Outlined.Archive;else->Icons.Outlined.Folder}
 
 private fun folderIcon(folder: MailFolder)=when(folder){MailFolder.INBOX->Icons.Outlined.Inbox;MailFolder.UNREAD->Icons.Outlined.MarkEmailUnread;MailFolder.STARRED->Icons.Outlined.StarOutline;MailFolder.SENT->Icons.AutoMirrored.Outlined.Send;MailFolder.DRAFTS->Icons.Outlined.Drafts}
@@ -964,7 +992,7 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
             Column(Modifier.width(64.dp),horizontalAlignment=Alignment.CenterHorizontally,
                 verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 Box(Modifier.size(48.dp),contentAlignment=Alignment.Center) {
-                    if(selectionMode)Checkbox(checked=checked,onCheckedChange={onSelect?.invoke()},modifier=Modifier.fillMaxSize())
+                    if(selectionMode)MessageSelector(checked,sender){onSelect?.invoke()}
                     else SenderAvatar(sender,m.senderEmail,background,contactPhotos)
                 }
                 if(account!=null)Text(account.name,Modifier.testTag("mail-row-account")
