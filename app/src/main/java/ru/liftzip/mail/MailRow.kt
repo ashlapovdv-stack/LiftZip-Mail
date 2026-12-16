@@ -56,6 +56,9 @@ import androidx.compose.ui.unit.sp
     contactPhotos: ContactPhotoCache?, last: Boolean = false, folderLabel: String? = null
 ) {
     val compact = LocalMailLayout.current == MailLayout.BY_DATE
+    val rowPadding = 11.dp
+    val labelHeight = 18.dp
+    val actionSize = 48.dp
     val colors = MaterialTheme.colorScheme
     val canvas = inboxListColor()
     val background = if (checked) colors.primaryContainer else canvas
@@ -76,7 +79,7 @@ import androidx.compose.ui.unit.sp
         .combinedClickable(onClick = onOpen, onLongClick = onSelect, onLongClickLabel = "Выделить письмо")
         .semantics { stateDescription = if (m.unread) "Не прочитано" else "Прочитано"; selected = checked }) {
         Box(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(start = if (compact) 8.dp else 16.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
+            Row(Modifier.fillMaxWidth().padding(start = if (compact) 8.dp else 16.dp, end = 12.dp, top = rowPadding, bottom = rowPadding),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (compact) {
                     Column(Modifier.width(54.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -114,8 +117,7 @@ import androidx.compose.ui.unit.sp
                             maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp, color = secondary)
                         if (preview.hasFiles) {
                             Spacer(Modifier.width(4.dp))
-                            // Keep the original line height. The diagonal leaves a clear
-                            // gap above the star without shrinking the paperclip.
+                            // Keep the paperclip centred on the original preview line.
                             Icon(Icons.Outlined.AttachFile, "Есть вложения",
                                 Modifier.width(if (compact) 20.dp else 24.dp).height(16.dp)
                                     .requiredSize(20.dp).rotate(45f),
@@ -123,7 +125,7 @@ import androidx.compose.ui.unit.sp
                         }
                     }
                     if (!compact) {
-                        FlowRow(Modifier.fillMaxWidth().padding(end = 36.dp, top = 2.dp).heightIn(min = 18.dp),
+                        FlowRow(Modifier.fillMaxWidth().padding(end = 36.dp, top = 2.dp).heightIn(min = labelHeight),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (account != null) MailboxLabel(account, false)
@@ -137,12 +139,14 @@ import androidx.compose.ui.unit.sp
                 }
             }
             // In the label layout the selector uses the star's slot; selection never reflows text.
-            Box(Modifier.align(Alignment.BottomEnd).size(48.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.align(Alignment.BottomEnd).size(actionSize), contentAlignment = Alignment.Center) {
                 if (selectionMode) {
                     if (!compact) MessageSelector(checked, sender) { onSelect?.invoke() }
                 } else IconButton(onClick = onStar, enabled = !busy) {
+                    // Align the glyph with the mailbox line, keeping the full touch target in the row.
+                    val starOffset = if (compact) 0.dp else actionSize / 2 - rowPadding - labelHeight / 2
                     Icon(if (m.starred) Icons.Outlined.Star else MailIcons.star,
-                        if (m.starred) "Убрать из избранного" else "В избранное", Modifier.size(21.dp),
+                        if (m.starred) "Убрать из избранного" else "В избранное", Modifier.offset(y = starOffset).size(21.dp),
                         tint = if (m.starred) MailIcons.gold else if (dark) Color(0xFFADBFDA) else Color(0xFF7089A7))
                 }
             }

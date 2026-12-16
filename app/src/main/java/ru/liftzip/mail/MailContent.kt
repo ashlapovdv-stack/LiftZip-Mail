@@ -69,6 +69,32 @@ object MailContent {
 
     internal data class ListPreview(val text: String, val hasFiles: Boolean)
 
+    // A cached excerpt can lose the line break before a Mail.ru attribution
+    // or end inside a long sender name. A date by itself is ordinary mail.
+    private val inlineAttribution = Regex(
+        """\s(?:понедельник|вторник|среда|четверг|пятница|суббота|воскресенье),?\s+""" +
+            """\d{1,2}\s+\p{L}+\s+\d{4}(?:\s*г\.?)?,?\s+(?:в\s+)?\d{1,2}:\d{2}""" +
+            """(\s+[+-]\d{2}:?\d{2})?\s+от\s+""", RegexOption.IGNORE_CASE
+    )
+    private val quotedSender = Regex("""[^\s<>@]+@[^\s<>@]+>?\s*:""")
+
+    // Only the bounded display copy goes through the plain-text quote splitter.
+    // It needs the original line breaks to recognise wrapped and bottom-posted replies.
+    private fun currentReply(excerpt: String): String {
+        if (':' !in excerpt && '>' !in excerpt) return excerpt
+        val text = excerpt.replace('\u00a0', ' ').replace('\u202f', ' ')
+        if (forwardMarker.containsMatchIn(text)) return text
+        val current = if ('\n' in text || '\r' in text) ReplyText.split(text).current else text
+        val header = inlineAttribution.find(current) ?: return current
+        val before = current.substring(0, header.range.first).trimEnd()
+        if (before.isBlank()) return current
+        val author = current.substring(header.range.last + 1)
+        // A remaining quote block can contain interleaved answers the splitter kept.
+        if (author.lineSequence().any { it.trimStart().startsWith('>') }) return current
+        val clipped = current.length == PREVIEW_LENGTH && header.groups[1] != null
+        return if (clipped || quotedSender.containsMatchIn(author)) before else current
+    }
+
     internal fun listPreview(message: MailItem): ListPreview {
         val received = message.attachments.filter {
             it.explicitAttachment || it.contentId.isBlank() || !it.mime.startsWith("image/", true)
@@ -76,7 +102,7 @@ object MailContent {
         val outgoing = message.outgoing.filter { it.contentId.isBlank() }
         val count = received.size + outgoing.size
         val excerpt = listExcerpt(message.body)
-        val text = snippet(excerpt)
+        val text = snippet(currentReply(excerpt))
         val firstLine = excerpt.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
         val description = when {
             count > 0 && (text.isEmpty() || firstLine == "--" && !forwardMarker.containsMatchIn(excerpt)) -> {

@@ -49,6 +49,8 @@ class MailListPreviewTest {
             reply.copy(body="Доставка $deadline от склада до офиса")).text)
         assertEquals("Сроки > Первый? Сегодня > Второй? Завтра", MailContent.listPreview(
             reply.copy(body="Сроки\n> Первый?\nСегодня\n> Второй?\nЗавтра")).text)
+        val inline = "Ответ ниже\n$sentAt +03:00 от Склад <stock@example.org>:\n> Срок?\nЗавтра"
+        assertTrue(MailContent.listPreview(reply.copy(body=inline)).text.endsWith("Завтра"))
     }
 
     @Test fun forwardedPreviewSkipsTheEnvelopeButKeepsTheActualBodyAndSource() {
