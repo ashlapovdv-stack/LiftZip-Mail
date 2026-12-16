@@ -67,10 +67,12 @@ internal val DecorativeHeaderHeight
                 color=ink, fontSize=21.sp, lineHeight=26.sp, fontWeight=FontWeight.SemiBold)
             if (unread > 0) {
                 Spacer(Modifier.width(8.dp))
-                Text(unread.toString(), Modifier.background(MailIcons.blue, CircleShape)
+                val accent = if (decorative) LocalMailStyle.current.accent else MaterialTheme.colorScheme.primary
+                Text(unread.toString(), Modifier.background(accent, CircleShape)
                     .clearAndSetSemantics { contentDescription = "Непрочитанных: $unread" }
                     .padding(horizontal=7.dp, vertical=1.dp),
-                    color=Color.White, fontWeight=FontWeight.SemiBold, fontSize=13.sp, lineHeight=18.sp, maxLines=1)
+                    color=if (decorative) Color.White else MaterialTheme.colorScheme.onPrimary,
+                    fontWeight=FontWeight.SemiBold, fontSize=13.sp, lineHeight=18.sp, maxLines=1)
             }
         }
         Row(verticalAlignment=Alignment.CenterVertically) {
@@ -99,7 +101,7 @@ internal val DecorativeHeaderHeight
     }
 }
 @Composable private fun HeaderButton(onClick: ()->Unit,enabled: Boolean=true,content: @Composable ()->Unit) {
-    Surface(shape=CircleShape,color=Color.White.copy(alpha=0.94f),contentColor=Color(0xFF1976E8)) {
+    Surface(shape=CircleShape,color=Color.White.copy(alpha=0.94f),contentColor=LocalMailStyle.current.accent) {
         IconButton(onClick=onClick,enabled=enabled,modifier=Modifier.size(44.dp),content=content)
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -113,7 +114,12 @@ import androidx.compose.ui.unit.sp
                             maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp, color = secondary)
                         if (preview.hasFiles) {
                             Spacer(Modifier.width(4.dp))
-                            Icon(Icons.Outlined.AttachFile, "Есть вложения", Modifier.size(16.dp), tint = secondary)
+                            // Keep the original line height. The diagonal leaves a clear
+                            // gap above the star without shrinking the paperclip.
+                            Icon(Icons.Outlined.AttachFile, "Есть вложения",
+                                Modifier.width(if (compact) 20.dp else 24.dp).height(16.dp)
+                                    .requiredSize(20.dp).rotate(45f),
+                                tint = secondary)
                         }
                     }
                     if (!compact) {

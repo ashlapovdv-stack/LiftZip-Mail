@@ -607,6 +607,7 @@ private val Paper=Color(0xFFF8F9F6)
     var deleting by remember{mutableStateOf<Set<String>?>(null)}
     val controlsProgress=memory.controlsProgress
     val bottomVisible=memory.bottomVisible
+    var composeVisible by remember(memory) { mutableStateOf(true) }
     val focus=LocalFocusManager.current
     val keyboard=LocalSoftwareKeyboardController.current
     val density=LocalDensity.current
@@ -628,6 +629,7 @@ private val Paper=Color(0xFFF8F9F6)
         chrome.show()
         controlsProgress.floatValue=1f
         bottomVisible.value=true
+        composeVisible=true
     }
 
     LaunchedEffect(query,accountId,folder.searchScope,s.startupInbox){if(!s.startupInbox)onSearch(query)}
@@ -735,10 +737,11 @@ private val Paper=Color(0xFFF8F9F6)
         if(!scrollable)showPanels()
     }
     val forceControls by rememberUpdatedState(!s.autoHidePanels || scrollableContent==false)
-    LaunchedEffect(selectionMode){snapshotFlow{if(bottomVisible.value)listOfNotNull(navigationTop,fabTop.takeUnless{selectionMode}).minOrNull()else null}.distinctUntilChanged().collect{anchorCallback(it)}}
+    LaunchedEffect(memory,selectionMode){snapshotFlow{if(bottomVisible.value)listOfNotNull(navigationTop,fabTop.takeIf{composeVisible && !selectionMode}).minOrNull()else null}.distinctUntilChanged().collect{anchorCallback(it)}}
     val scrollControls=remember(memory,chrome,focus,keyboard,density){InboxScrollConnection(chrome,controlsProgress,bottomVisible,
         forced={forceControls},canPull={!memory.list.canScrollBackward},refreshing={latestRefreshing},
-        onHide={focus.clearFocus();keyboard?.hide()},onPull={pullGestureArmed=true},listState=memory.list,fallbackRowHeight=with(density){96.dp.toPx()})}
+        onHide={focus.clearFocus();keyboard?.hide()},onPull={pullGestureArmed=true},listState=memory.list,fallbackRowHeight=with(density){96.dp.toPx()},
+        onTravel={delta -> composeVisible = delta > 0f})}
     // Selecting rows must not reveal hidden panels and move the list underneath the finger.
     LaunchedEffect(drawer.currentValue,s.autoHidePanels){if(!s.autoHidePanels || drawer.currentValue==DrawerValue.Open)showPanels()}
 
@@ -822,7 +825,7 @@ private val Paper=Color(0xFFF8F9F6)
                 if(selectionMode)Spacer(Modifier.height(DecorativeHeaderHeight))
                 else if(style!=MailStyle.STANDARD)DecorativeHeader(heading,mailbox,{scope.launch{drawer.open()}},total,unread)
                 else TopAppBar(windowInsets=WindowInsets(0,0,0,0),expandedHeight=DecorativeHeaderHeight,title={MailboxHeading(heading,mailbox,total,unread,decorative=false)},
-                    navigationIcon={IconButton(onClick={scope.launch{drawer.open()}}){Icon(Icons.Outlined.Menu,"Выбрать ящик")}})
+                    navigationIcon={IconButton(onClick={scope.launch{drawer.open()}}){Icon(Icons.Outlined.Menu,"Выбрать ящик",tint=MaterialTheme.colorScheme.primary)}})
                 Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
                         // Preserve the header's measured space when the compact
@@ -853,15 +856,19 @@ private val Paper=Color(0xFFF8F9F6)
                 }
             }
         },bottom={
-            val composeButtonSize=56.dp
             Column(Modifier.fillMaxWidth().testTag("inbox-bottom")) {
-                // Keep the action slot when selection hides its button; reducing the
-                // list's end padding would move rows at the bottom of the mailbox.
-                Box(Modifier.fillMaxWidth().padding(end=16.dp,bottom=16.dp).height(composeButtonSize),contentAlignment=Alignment.CenterEnd) {
-                    if(!selectionMode) {
+                // Preserve the slot when the pencil hides so the last mail never jumps.
+                Box(Modifier.fillMaxWidth().padding(end=16.dp,bottom=16.dp).height(56.dp),contentAlignment=Alignment.CenterEnd) {
+                    if(!selectionMode) androidx.compose.animation.AnimatedVisibility(
+                        visible=composeVisible, enter=fadeIn(tween(150)), exit=fadeOut(tween(100))
+                    ) {
                         FloatingActionButton(onClick=onCompose,shape=CircleShape,
                             containerColor=if(style==MailStyle.STANDARD)MaterialTheme.colorScheme.primaryContainer else style.accent,
-                            contentColor=if(style==MailStyle.STANDARD)MaterialTheme.colorScheme.onPrimaryContainer else Color.White,modifier=Modifier.size(composeButtonSize).semantics{contentDescription="Написать письмо"}.onGloballyPositioned{fabTop=it.boundsInRoot().top}) {Icon(Icons.Outlined.Edit,null)}
+                            contentColor=if(style==MailStyle.STANDARD)MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
+                            modifier=Modifier.size(48.dp).semantics{contentDescription="Написать письмо"}
+                                .onGloballyPositioned{fabTop=it.boundsInRoot().top}) {
+                            Icon(Icons.Outlined.Edit,null,Modifier.size(22.dp))
+                        }
                     }
                 }
                 Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
@@ -885,7 +892,9 @@ private val Paper=Color(0xFFF8F9F6)
                 val row=info.visibleItemsInfo.firstOrNull()?.size?:1
                 state.firstVisibleItemIndex.toLong()*row+state.firstVisibleItemScrollOffset>info.viewportSize.height
             }}
-            Box(Modifier.fillMaxSize().padding(end=16.dp,bottom=safeBottom+148.dp),contentAlignment=Alignment.BottomEnd) {
+            // With pinned tabs, use the vacated pencil slot instead of covering the last star.
+            val topButtonInset = if (bottomVisible.value && !composeVisible) 64.dp + 16.dp else 148.dp
+            Box(Modifier.fillMaxSize().padding(end=16.dp,bottom=safeBottom+topButtonInset),contentAlignment=Alignment.BottomEnd) {
                 AnimatedVisibility(visible=showTop && !selectionMode,enter=fadeIn(animationSpec=tween(180)),exit=fadeOut(animationSpec=tween(180))) {
                     SmallFloatingActionButton(onClick={scope.launch {
                         showPanels()

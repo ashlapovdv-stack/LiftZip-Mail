@@ -17,7 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-  LIFTZIP_BASELINE_RUN: '49712718657'
+  LIFTZIP_BASELINE_RUN: '49722826087'
 
 jobs:
   build:
@@ -162,8 +162,8 @@ jobs:
             adb shell am force-stop ru.liftzip.mail
             adb shell am instrument -w -e class 'ru.liftzip.mail.MailLayoutDeviceTest,ru.liftzip.mail.InboxRowAppearanceDeviceTest,ru.liftzip.mail.MessageFlowDeviceTest#readerUsesWhiteBackgroundAndDirectActionsStayFixed,ru.liftzip.mail.AppearanceDeviceTest#appearanceChoicePersistsAndLeavesOtherSettingsUnchanged,ru.liftzip.mail.ReaderDeviceTest#zoomingHtmlHidesAllChromeWithoutReplacingTheWebView' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mail-layout-check.txt
             cat mail-layout-check.txt
-            for image in mail-layout-settings mail-list-date mail-list-labels mail-reader-date mail-reader-labels; do adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > $image.png; done
-            grep -Fx 'OK (7 tests)' mail-layout-check.txt
+            for image in mail-layout-settings mail-list-date mail-list-labels mail-list-forest mail-list-scrolled mail-reader-date mail-reader-labels; do adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > $image.png; done
+            grep -Fx 'OK (8 tests)' mail-layout-check.txt
             adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderLinkDeviceTest,ru.liftzip.mail.ReaderCopyNoticeDeviceTest' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > reader-links-check.txt
             cat reader-links-check.txt
             grep -Fx 'OK (3 tests)' reader-links-check.txt

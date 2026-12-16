@@ -3,8 +3,10 @@ package ru.liftzip.mail
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.*
 import org.junit.Rule
@@ -110,6 +112,61 @@ class MailLayoutDeviceTest {
         rule.onNodeWithContentDescription("Снять выделение").performClick()
         row.performClick()
         rule.runOnIdle { assertEquals("delivery", opened) }
+    }
+
+    @Test fun pencilFollowsTheDragWithoutMovingPinnedNavigationOrCoveringTheLastStar() {
+        val memory = InboxMemory()
+        val messages = (0..24).map { index ->
+            base.copy(id="row-$index", uid=index+1L, date=base.date-index*60000L, unread=index==2,
+                subject="Документы по заявке № ${index+1}",
+                body=if (index==0) "-------- Пересылаемое сообщение --------\nОт: Сервис\nТема: Заказ\n\nЗаказ собран"
+                     else "Согласовали дату отгрузки.",
+                attachments=if (index==0) files else emptyList())
+        }
+        val state = UiState(loaded=true,style=MailStyle.FOREST,autoHidePanels=false,
+            accounts=listOf(account),messages=messages)
+        var starred = ""
+        var composed = 0
+        rule.setContent {
+            CompositionLocalProvider(LocalMailLayout provides MailLayout.LABELS) {
+                MailTheme(MailStyle.FOREST) {
+                    InboxScreen(state,null,MailFolder.INBOX,null,memory,
+                        onAccount={},onEnable={_,_->},onFolder={},onServerFolder={},onQueue={},onAdd={},onExit={},
+                        onNoticeAnchor={},onSettings={},onDelivery={},onRefresh={},onCompose={composed++},
+                        onStar={starred=it.id},onMarkRead={_,_,_->},onDelete={_,_->},onSearch={},onOpen={})
+                }
+            }
+        }
+        val list = rule.onNodeWithTag("inbox-list")
+        val pencil = rule.onNodeWithContentDescription("Написать письмо")
+        val bottom = rule.onNodeWithTag("inbox-bottom")
+        val first = rule.onNodeWithTag("mail-row:row-0")
+        val next = rule.onNodeWithTag("mail-row:row-1")
+        rule.waitUntil(10_000) { first.isDisplayed() }
+        rule.onNodeWithText("Заказ собран",useUnmergedTree=true).assertIsDisplayed()
+        val height = first.fetchSemanticsNode().boundsInRoot.height
+        assertEquals(height,next.fetchSemanticsNode().boundsInRoot.height,1f)
+        val pinned = bottom.fetchSemanticsNode().boundsInRoot
+        pencil.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        saveDeviceScreenshot(rule,"mail-list-forest")
+        fun drag(dy: Float) {
+            list.performTouchInput { down(center); moveBy(Offset(0f,dy)); advanceEventTime(500); up() }
+            rule.waitForIdle()
+        }
+        drag(-height * 0.65f)
+        pencil.assertDoesNotExist()
+        assertEquals(pinned,bottom.fetchSemanticsNode().boundsInRoot)
+        assertEquals(height,next.fetchSemanticsNode().boundsInRoot.height,1f)
+        saveDeviceScreenshot(rule,"mail-list-scrolled")
+        list.performScrollToIndex(messages.lastIndex)
+        rule.waitForIdle()
+        pencil.assertDoesNotExist()
+        rule.onNode(hasContentDescription("В избранное") and hasAnyAncestor(hasTestTag("mail-row:row-24")),
+            useUnmergedTree=true).assertIsDisplayed().performTouchInput { click() }
+        rule.runOnIdle { assertEquals("row-24",starred) }
+        drag(height * 0.65f)
+        pencil.assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals(1,composed) }
     }
 
     @Test fun bothReadersExposeTheAccountAndDispatchOnceWithoutAMenu() {
