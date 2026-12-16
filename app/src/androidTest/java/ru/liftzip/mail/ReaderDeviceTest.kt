@@ -492,7 +492,10 @@ class ReaderDeviceTest {
             saveDeviceScreenshot(rule,"quote-spacing-$name")
             rule.runOnIdle{current=null};rule.waitForIdle()
         }
-        assertEquals("Plain text and a margin-free HTML line have the same extent",heights[0],heights[1],2*density)
+        // The editor and the plain reader use 15px/1.4 since 0.5.74. The HTML
+        // default is 16px/1.55. Each sample must occupy exactly its own line box.
+        assertEquals("Plain line without a trailing blank",15f*1.4f*density,heights[0],2*density)
+        assertEquals("HTML line without a trailing blank",16f*1.55f*density,heights[1],2*density)
         assertTrue("Sender-defined bottom padding remains part of the HTML content",heights[2]>heights[1]+24*density)
     }
     @Test fun collapsedHistoryHasOneGapAfterPlainAndHtmlTrailingFormatting() {
@@ -507,10 +510,11 @@ class ReaderDeviceTest {
         }}}
         val body="Ответ\n\nOn Thu, 12 Nov 2026, Person <p@example.com> wrote:\n> Earlier text"
         val suffix="<div class='gmail_attr'>On Thu, 12 Nov 2026, Person &lt;p@example.com&gt; wrote:</div><blockquote class='gmail_quote'><p>Earlier text</p></blockquote>"
-        val cases=listOf("plain" to "","author-brs" to "<div>Ответ<div><br></div></div>",
+        val cases=listOf("plain" to "", "html" to "<div>Ответ</div>",
+            "author-brs" to "<div>Ответ<div><br></div></div>",
             "paragraph-brs" to "<p style='margin-top:0'>Ответ</p><br><br>",
             "wrapper-padding" to "<div style='padding-bottom:40px;margin-bottom:24px'><p style='margin-top:0'>Ответ</p><div><br></div></div>")
-        var baseline: Float?=null
+        var plainHtmlLine: Float?=null
         val density=rule.activity.resources.displayMetrics.density
         cases.forEachIndexed{index,(name,html)->
             rule.runOnIdle{current=message.copy(id="collapsed-gap-$index",body=body,htmlBody=if(html.isBlank())""else html+suffix)}
@@ -519,7 +523,10 @@ class ReaderDeviceTest {
             val bounds=rule.onNodeWithTag("mail-body").fetchSemanticsNode().boundsInRoot
             val capsule=rule.onNodeWithTag("history-capsule",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
             assertEquals("Same visual gap for $name",12*density,capsule.top-bounds.bottom,2f)
-            if(baseline==null)baseline=bounds.height else assertEquals("No invisible tail remains for $name",baseline!!,bounds.height,2*density)
+            if(name=="html") plainHtmlLine=bounds.height
+            val lineHeight=if(name=="plain")15f*1.4f*density else 16f*1.55f*density
+            assertEquals("One line of the declared font for $name",lineHeight,bounds.height,2*density)
+            if(html.isNotBlank()) assertEquals("No invisible tail remains for $name",checkNotNull(plainHtmlLine),bounds.height,2*density)
             saveDeviceScreenshot(rule,"collapsed-gap-$name")
             rule.runOnIdle{current=null};rule.waitForIdle()
         }
@@ -634,9 +641,17 @@ class ReaderDeviceTest {
         val view=loaded()
         rule.waitUntil(15000){var ready=false;rule.runOnUiThread{ready=view.progress==100};ready}
         rule.waitUntil(15000){rule.onAllNodesWithText("Подготавливаем письмо…").fetchSemanticsNodes().isEmpty()}
-        rule.waitUntil(15000){NativeHistoryControl(rule,"Предыдущие сообщения: 1").exists()}
+        // Measure the rendered capsule, even when WebView omits the virtual
+        // accessibility subtree on this frame. Never scroll to the target.
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
-        val original=history.fetchSemanticsNode().boundsInRoot.top
+        history.assertExpanded(false)
+        fun visibleTop(): Float {
+            val presented=java.util.concurrent.atomic.AtomicBoolean(false)
+            rule.runOnUiThread { view.afterVisualLayout { presented.set(true) } }
+            rule.waitUntil(15_000){presented.get()}
+            return paintedHistoryCapsule().y
+        }
+        val original=visibleTop()
         var initialHeight=0
         rule.runOnIdle{initialHeight=view.height}
         val tolerance=2f*view.resources.displayMetrics.density
@@ -652,18 +667,19 @@ class ReaderDeviceTest {
             rule.onAllNodesWithContentDescription("Вернуть исходный масштаб").assertCountEquals(0)
             // Observe the resting layout, not the gesture itself: geometry must be frozen.
             rule.waitForIdle()
-            val settled=history.fetchSemanticsNode().boundsInRoot.top
+            val settled=visibleTop()
             Thread.sleep(1200)
             rule.waitForIdle()
-            val top=history.fetchSemanticsNode().boundsInRoot.top
+            val top=visibleTop()
             rule.runOnIdle{android.util.Log.i("MailReaderGeometry","small cycle=$cycle viewHeight=${view.height} documentHeight=${view.contentHeight} scale=${view.scale} historyTop=$top")}
             assertEquals("History must stop moving when the native scale settles",settled,top,tolerance)
             rule.runOnIdle{assertEquals("Window height must not track a small pinch",initialHeight,view.height)}
             rule.runOnIdle{view.resetZoom()}
             rule.waitUntil(10000){var restored=false;rule.runOnUiThread{restored=view.scale<scaleBefore*1.002f};restored}
             rule.waitForIdle()
-            val returned=history.fetchSemanticsNode().boundsInRoot.top
+            val returned=visibleTop()
             assertEquals("History must return together with the scale",original,returned,tolerance)
+            history.assertExpanded(false)
         }
     }
     @Test fun zoomingHtmlHidesAllChromeWithoutReplacingTheWebView() {
@@ -887,9 +903,11 @@ class ReaderDeviceTest {
         rule.setContent{MailTheme{reader(message.copy(body=body,htmlBody=html))}}
         val view=loaded()
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
-        history.assertExists()
+        history.assertExpanded(false)
+        paintedHistoryCapsule()
         if(expanded) {
-            if(rich)changeHistory(view,history,true) else history.performScrollTo().performClick()
+            changeHistory(view,history,true,::tapPaintedHistoryCapsule)
+            assertEquals("The old text must be visible once before the crash",1,matches(view,"Старое письмо до сбоя"))
         }
         rule.runOnIdle{view.loadUrl("chrome://crash")}
         rule.waitUntil(15_000){rule.onAllNodesWithText("Показываем текстовую версию письма").fetchSemanticsNodes().isNotEmpty()}
