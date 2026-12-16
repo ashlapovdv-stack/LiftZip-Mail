@@ -10,7 +10,6 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.net.http.SslError
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
@@ -142,6 +141,7 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
         retainedFrame=null
     }
     var scrollPage: ((Float)->Float)?=null
+    internal var linkCopied: (() -> Unit)? = null
     var onReleased: (()->Unit)?=null
     private val fling=OverScroller(context)
     private val touch=ViewConfiguration.get(context)
@@ -287,12 +287,11 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
         val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
         try {
             clipboard.setPrimaryClip(ClipData.newPlainText("Ссылка", target))
-            if (Build.VERSION.SDK_INT < 33) {
-                Toast.makeText(context, "Ссылка скопирована", Toast.LENGTH_SHORT).show()
-            }
         } catch (_: SecurityException) {
             Toast.makeText(context, "Не удалось скопировать ссылку", Toast.LENGTH_SHORT).show()
+            return true
         }
+        linkCopied?.invoke() ?: Toast.makeText(context, "Ссылка скопирована", Toast.LENGTH_SHORT).show()
         return true
     }
 
@@ -530,7 +529,7 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
         if(!live)return
         releaseRetainedFrame()
         live=false;ownsTouchStream=false;removeCallbacks(animateFling);fling.abortAnimation();velocity?.recycle();velocity=null
-        onReleased?.invoke();onReleased=null;scrollPage=null
+        onReleased?.invoke();onReleased=null;scrollPage=null;linkCopied=null
         if(!rendererGone)stopLoading()
         document=null;destroy()
     }
@@ -541,7 +540,7 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
 // resize between MOVE events and produces the observed 2104 -> 2517 -> 2104 content jumps.
 internal fun readerBodyHeight(normal: Int): Int=normal
 
-@Composable fun MailHtmlBody(message: MailItem,plain: String,history: HtmlMail.HistoryAnalysis,onInline: suspend (Attachment)->OpenedAttachment,onLink: (String)->Unit,scroll: ReaderScroll?=null,zoomed: Boolean=false,header: @Composable ()->Unit={},onZoomChanged: (Float)->Unit={},onPinchChanged: (Boolean)->Unit={},rendererFailed: MutableState<Boolean> = remember(message.id,message.contentVersion){mutableStateOf(false)},originalScale: Boolean=false,onContentReady: (() -> Unit)?=null,parentScroll: ReaderScroll?=null,afterContent: @Composable ()->Unit={},externalImageState: MutableState<Boolean>?=null,onImageAvailability: (Boolean)->Unit={},showImageControl: Boolean=true) {
+@Composable fun MailHtmlBody(message: MailItem,plain: String,history: HtmlMail.HistoryAnalysis,onInline: suspend (Attachment)->OpenedAttachment,onLink: (String)->Unit,scroll: ReaderScroll?=null,zoomed: Boolean=false,header: @Composable ()->Unit={},onZoomChanged: (Float)->Unit={},onPinchChanged: (Boolean)->Unit={},rendererFailed: MutableState<Boolean> = remember(message.id,message.contentVersion){mutableStateOf(false)},originalScale: Boolean=false,onContentReady: (() -> Unit)?=null,parentScroll: ReaderScroll?=null,afterContent: @Composable ()->Unit={},externalImageState: MutableState<Boolean>?=null,onImageAvailability: (Boolean)->Unit={},showImageControl: Boolean=true,onLinkCopied: (() -> Unit)?=null) {
     val context=LocalContext.current;val density=LocalDensity.current
     var localExternal by rememberSaveable(message.id){mutableStateOf(false)}
     val external=externalImageState?.value?:localExternal
@@ -657,6 +656,7 @@ internal fun readerBodyHeight(normal: Int): Int=normal
                                 currentLayout.height=windowHeight
                                 layoutParams=currentLayout
                             }
+                            linkCopied=onLinkCopied
                             interactionEnabled=rendered
                             alpha=if(rendered)1f else 0f
                             measuringDocument(!prepared)

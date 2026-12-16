@@ -1063,6 +1063,7 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
     var pinchActive by remember(m.id){mutableStateOf(false)}
     val readerContext=LocalContext.current
     val readerScope=rememberCoroutineScope()
+    val copyNotice = remember(identity) { SnackbarHostState() }
     val updatePinch: (Boolean)->Unit={active->
         // Synchronous ownership transfer: no later scale/layout callback can move the
         // WebView while the native two-pointer stream is active.
@@ -1226,11 +1227,28 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
                     scroll.zoomProgress=progress
                     val zoomed=kotlin.math.abs(scroll.nativeScaleRatio-1f)>0.03f
                     htmlZoomed=zoomed
-                },onPinchChanged=updatePinch,rendererFailed=rendererFailed,originalScale=originalHtmlScale,onContentReady={contentPresented=true},externalImageState=externalImageState,onImageAvailability={hasExternalImages=it},showImageControl=false)
+                },onPinchChanged=updatePinch,rendererFailed=rendererFailed,originalScale=originalHtmlScale,onContentReady={contentPresented=true},externalImageState=externalImageState,onImageAvailability={hasExternalImages=it},showImageControl=false,
+                    onLinkCopied = {
+                        copyNotice.currentSnackbarData?.dismiss()
+                        readerScope.launch { copyNotice.showSnackbar("Ссылка скопирована") }
+                    })
             }
             Spacer(Modifier.height(100.dp))
         }
         toolbar()
+        // Keep feedback above the system clipboard preview and outside the scrolling letter.
+        key(identity) {
+            SnackbarHost(copyNotice, Modifier.align(Alignment.TopCenter)
+                .padding(top = with(LocalDensity.current) { scroll.toolbar.height.toDp() } + 4.dp)
+                .padding(horizontal = 16.dp)) { notice ->
+                Row(Modifier.background(Color(0xFF243247), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.CheckCircle, null, Modifier.size(20.dp), tint = Color(0xFF99D3FF))
+                    Text(notice.visuals.message, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
         if(showLoading)CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp)
             .testTag("reader-opening-progress").semantics{contentDescription="Загрузка письма"},strokeWidth=2.dp)
         val showHorizontal by remember(scroll){derivedStateOf{scroll.horizontal.let{it.range>it.extent && it.extent>0}}}
