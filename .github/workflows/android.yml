@@ -169,7 +169,7 @@ jobs:
             cat selection-check.txt
             adb exec-out cat /data/local/tmp/liftzip-ui-checks/selection-frost-active.png > selection-frost-active.png
             adb exec-out cat /data/local/tmp/liftzip-ui-checks/selection-frost-before.png > selection-frost-before.png
-            grep -Fx 'OK (12 tests)' selection-check.txt
+            grep -Fx 'OK (13 tests)' selection-check.txt
             test -s selection-frost-active.png
             test -s selection-frost-before.png
             adb shell am instrument -w -e class ru.liftzip.mail.OrderShareDeviceTest ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > orders-share-check.txt

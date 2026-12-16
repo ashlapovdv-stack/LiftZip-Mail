@@ -12,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -45,6 +47,10 @@ class InboxSelectionDeviceTest {
         rule.runOnUiThread{rule.activity.onBackPressedDispatcher.onBackPressed()}
         rule.waitForIdle()
     }
+    private fun assertCount(n: Int) {
+        val label="Выбрано: $n"
+        rule.onNode(hasText(label) or (hasText(n.toString()) and hasContentDescription(label))).assertIsDisplayed()
+    }
     private fun checkSelection(style: MailStyle) {
         val count=mutableIntStateOf(5)
         val memory=InboxMemory()
@@ -67,17 +73,23 @@ class InboxSelectionDeviceTest {
         val initialPosition=memory.position()
         saveDeviceScreenshot(rule,"selection-${style.key}-before")
         row(1).performTouchInput{longClick()}
-        rule.onNodeWithText("Выбрано: 1").assertIsDisplayed()
+        assertCount(1)
         sameGeometry(first,geometry(0));sameGeometry(second,geometry(1))
         assertEquals(initialPosition,memory.position())
         row(0).performClick()
-        rule.onNodeWithText("Выбрано: 2").assertIsDisplayed()
+        assertCount(2)
         sameGeometry(first,geometry(0));sameGeometry(second,geometry(1))
         val labels=listOf("Выбрать все загруженные","Отметить прочитанными","Отметить непрочитанными")
         labels.forEach{rule.onNodeWithContentDescription(it).assertIsDisplayed().assertHasClickAction()}
         // A single row leaves the filter exposed even with the standard theme.
-        val search=rule.onNodeWithText("Поиск писем").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue(rule.onNodeWithTag("inbox-selection-actions").fetchSemanticsNode().boundsInRoot.bottom<=search.top)
+        val close=rule.onNodeWithContentDescription("Снять выделение").fetchSemanticsNode().boundsInRoot
+        val selectAll=rule.onNodeWithContentDescription(labels.first()).fetchSemanticsNode().boundsInRoot
+        if (selectAll.top>=close.bottom) {
+            rule.onNodeWithText("Поиск писем").assertDoesNotExist()
+        } else {
+            val search=rule.onNodeWithText("Поиск писем").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(rule.onNodeWithTag("inbox-selection-actions").fetchSemanticsNode().boundsInRoot.bottom<=search.top)
+        }
         saveDeviceScreenshot(rule,"selection-${style.key}-active")
         rule.onNodeWithContentDescription("Снять выделение").performClick()
         rule.onNodeWithText("Поиск писем").assertIsDisplayed()
@@ -86,7 +98,7 @@ class InboxSelectionDeviceTest {
 
         row(1).performTouchInput{longClick()}
         rule.onNodeWithContentDescription("Выбрать все загруженные").performClick()
-        rule.onNodeWithText("Выбрано: 5").assertIsDisplayed()
+        assertCount(5)
         rule.onNodeWithContentDescription("Отметить прочитанными").performClick()
         rule.runOnIdle{assertEquals((0 until 5).map{"selection-$it"}.toSet() to false,marked)}
         rule.onNodeWithContentDescription("Снять выделение").assertDoesNotExist()
@@ -102,7 +114,7 @@ class InboxSelectionDeviceTest {
         rule.onNodeWithContentDescription("Удалить выбранные письма").performClick()
         rule.onNodeWithText("Удалить выбранные письма?").assertIsDisplayed()
         rule.onNodeWithText("Отмена").performClick()
-        rule.onNodeWithText("Выбрано: 1").assertIsDisplayed()
+        assertCount(1)
         rule.onNodeWithContentDescription("Снять выделение").performClick()
         sameGeometry(first,geometry(0));sameGeometry(second,geometry(1))
         assertEquals(initialPosition,memory.position())
@@ -182,7 +194,9 @@ class InboxSelectionDeviceTest {
         val controls=listOf("Снять выделение","Выбрать все загруженные","Отметить прочитанными",
             "Отметить непрочитанными","В спам","Удалить выбранные письма","Действия с выбранными письмами")
         val bounds=controls.map{rule.onNodeWithContentDescription(it).assertIsDisplayed().assertHasClickAction().fetchSemanticsNode().boundsInRoot}
-        if (rule.onNodeWithTag("inbox-selection-actions").fetchSemanticsNode().boundsInRoot.width>=360f*rule.activity.resources.displayMetrics.density) {
+        val resources=rule.activity.resources
+        val width=rule.onNodeWithTag("inbox-selection-actions").fetchSemanticsNode().boundsInRoot.width
+        if (width>=360f*resources.displayMetrics.density && resources.configuration.fontScale<=1f) {
             bounds.forEach { assertEquals("Commands must share a single toolbar", bounds.first().center.y,it.center.y,1f) }
         }
         assertEquals(before,row(2).fetchSemanticsNode().boundsInRoot)
@@ -198,13 +212,46 @@ class InboxSelectionDeviceTest {
         assertEquals(before,row(2).fetchSemanticsNode().boundsInRoot)
     }
 
+    private fun inboxActions() = listOf(
+        SelectionAction("Выбрать все загруженные",Icons.Outlined.SelectAll){},
+        SelectionAction("Отметить прочитанными",Icons.Outlined.MarkEmailRead){},
+        SelectionAction("Отметить непрочитанными",Icons.Outlined.MarkEmailUnread){},
+        SelectionAction("В спам",Icons.Outlined.Report){}
+    )
+
+    @Test fun phoneWidthRetainsTheCountAndTouchTargetsWhenFontSizeChanges() {
+        val scale=mutableFloatStateOf(1f)
+        val actions=inboxActions()
+        val labels=actions.map{it.label}+listOf("Снять выделение","Удалить выбранные письма","Действия с выбранными письмами")
+        // Give the toolbar a consistent 360 dp viewport, including on smaller emulators.
+        val metrics=rule.activity.resources.displayMetrics
+        val density=minOf(2f,metrics.widthPixels/360f)
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density,scale.floatValue)) {
+                MailTheme(MailStyle.FROST){Box(Modifier.width(360.dp).testTag("phone-selection")){
+                    SelectionToolbar(MailStyle.FROST,12,true,actions,onClear={},onDelete={})
+                }}
+            }
+        }
+        fun checkRow(single: Boolean) {
+            val box=rule.onNodeWithTag("phone-selection").fetchSemanticsNode().boundsInRoot
+            val count=rule.onNode(if(single) hasText("12") and hasContentDescription("Выбрано: 12")
+                else hasText("Выбрано: 12")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val buttons=labels.map{rule.onNodeWithContentDescription(it).assertIsDisplayed().assertHasClickAction().fetchSemanticsNode().boundsInRoot}
+            buttons.forEach {
+                assertTrue("Button must keep a 48 dp target", minOf(it.width,it.height)>=box.width*48f/360f-1f)
+                assertFalse("Counter and button overlap",it.overlaps(count))
+            }
+            if(single)buttons.forEach{assertEquals(buttons.first().center.y,it.center.y,1f)}
+            else assertTrue("Larger text must wrap actions",buttons.first().top>=buttons.last().bottom)
+        }
+        checkRow(true)
+        rule.runOnIdle{scale.floatValue=1.5f}
+        checkRow(false)
+    }
+
     @Test fun allSelectionShortcutsFitOnANarrowScreenWithAReadableCount() {
-        val actions=listOf(
-            SelectionAction("Выбрать все загруженные",Icons.Outlined.SelectAll){},
-            SelectionAction("Отметить прочитанными",Icons.Outlined.MarkEmailRead){},
-            SelectionAction("Отметить непрочитанными",Icons.Outlined.MarkEmailUnread){},
-            SelectionAction("В спам",Icons.Outlined.Report){}
-        )
+        val actions=inboxActions()
         rule.setContent {
             MailTheme(MailStyle.COZY){Box(Modifier.width(320.dp).testTag("compact-selection")){
                 SelectionToolbar(MailStyle.COZY,1234,true,actions,onClear={},onDelete={})
