@@ -11,6 +11,46 @@ class MailListPreviewTest {
             "От кого: Склад <stock@example.org>\r\nКому: Сервис\r\nДата: 12 декабря\r\nТема: Заказ\r\n\r\n",
         attachments=listOf(Attachment("1", "order.pdf", "application/pdf", 2048)))
 
+    private val reply = forwarded.copy(subject="Re: Документы", attachments=emptyList())
+    private val sentAt = "четверг, 5 ноября 2026\u202fг. в 14:30"
+
+    @Test fun replyPreviewStopsBeforeWrappedAttributionWithoutChangingCachedMail() {
+        val source = "Есть в наличии.\r\n12 × 6,50 = 78\r\n\r\n$sentAt +03:00\r\n" +
+            "от\u00a0Склад <stock@example.org>:\r\n> Предыдущий вопрос"
+        val full = reply.copy(body=source)
+        val cached = MailContent.preview(full)
+        for (mail in listOf(full, cached)) {
+            assertEquals("Есть в наличии. 12 × 6,50 = 78", MailContent.listPreview(mail).text)
+            assertEquals(source, mail.body)
+            assertTrue(MailContent.matches(mail, listOf("предыдущий")))
+        }
+    }
+
+    @Test fun flattenedOrTruncatedMailHeaderDoesNotLeakIntoTheAnswer() {
+        val answer = "Готово к выдаче."
+        val inline = "$answer $sentAt от Офис <office@example.org>: Прошлый вопрос"
+        val longAuthor = "$answer\n$sentAt +0300 от " + "Отдел ".repeat(45) + "<office@example.org>:\n> Вопрос"
+        assertEquals(answer, MailContent.listPreview(reply.copy(body=inline)).text)
+        assertEquals(answer, MailContent.listPreview(MailContent.preview(reply.copy(body=longAuthor))).text)
+    }
+
+    @Test fun quoteBoundariesKeepCurrentTextIncludingBottomPostedReplies() {
+        val header = "On Tue, 3 Nov 2026, Service <service@example.org> wrote:"
+        for (body in listOf("Получено\n$header\n> Запрос", "$header\n> Запрос\n\nПолучено",
+            "Получено\n\n> Запрос", "Получено\n5 ноября 2026 г., 10:00 Склад писал(а):\nЗапрос")) {
+            assertEquals("Получено", MailContent.listPreview(reply.copy(body=body)).text)
+        }
+    }
+
+    @Test fun realDeadlinesAndInlineAnswersStayVisible() {
+        val deadline = "четверг, 5 ноября 2026 г. в 14:30"
+        assertEquals("Срок выдачи $deadline", MailContent.listPreview(reply.copy(body="Срок выдачи\n$deadline")).text)
+        assertEquals("Доставка $deadline от склада до офиса", MailContent.listPreview(
+            reply.copy(body="Доставка $deadline от склада до офиса")).text)
+        assertEquals("Сроки > Первый? Сегодня > Второй? Завтра", MailContent.listPreview(
+            reply.copy(body="Сроки\n> Первый?\nСегодня\n> Второй?\nЗавтра")).text)
+    }
+
     @Test fun forwardedPreviewSkipsTheEnvelopeButKeepsTheActualBodyAndSource() {
         val source = forwarded.body + "Товар готов.\nКод АБ___01."
         val cached = forwarded.copy(body=source, previewOnly=true)
