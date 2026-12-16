@@ -44,8 +44,10 @@ class ReaderDeviceTest {
         if(root is ViewGroup)for(i in 0 until root.childCount)webView(root.getChildAt(i))?.let{return it}
         return null
     }
+    private var replies=0
+    private var forwards=0
     @Composable private fun reader(m: MailItem=message) {
-        ReaderScreen(m,null,false,emptyList(),emptySet(),{},{},{error("No inline images")},{},{},{},{},{},{})
+        ReaderScreen(m,null,false,emptyList(),emptySet(),{},{},{error("No inline images")},{},{},{},{},{replies++},{forwards++})
     }
     // The unified HTML reader renders both the current reply and quoted history
     // in the same native view. There must never be a second citation WebView.
@@ -75,34 +77,8 @@ class ReaderDeviceTest {
         rule.runOnIdle{view.setFindListener(null);view.clearMatches()}
         return found
     }
-    // These fixtures have no other grey fill in the left quarter of the reader.
-    private fun paintedHistoryCapsule(): Offset {
-        val root = rule.onRoot()
-        var target: Offset? = null
-        rule.waitUntil(15_000) {
-            val pixels = root.captureToImage().toPixelMap()
-            find@ for (y in pixels.height / 5 until pixels.height * 3 / 4 step 2) {
-                for (x in 0 until pixels.width / 4 - 8 step 2) {
-                    val solid = (0..8 step 2).all { dx ->
-                        (0..4 step 2).all { dy ->
-                            val pixel = pixels[x + dx, y + dy]
-                            kotlin.math.abs(pixel.red - 230f / 255f) < 0.005f &&
-                                kotlin.math.abs(pixel.green - pixel.red) < 0.005f &&
-                                kotlin.math.abs(pixel.blue - pixel.red) < 0.005f
-                        }
-                    }
-                    if (solid) {
-                        target = Offset(x + 4f, y + 2f)
-                        break@find
-                    }
-                }
-            }
-            target != null
-        }
-        return checkNotNull(target)
-    }
     private fun tapPaintedHistoryCapsule() {
-        val target = paintedHistoryCapsule()
+        val target = rule.paintedHistoryCapsule()
         rule.onRoot().performTouchInput { click(target) }
     }
     private fun changeHistory(
@@ -490,7 +466,10 @@ class ReaderDeviceTest {
             saveDeviceScreenshot(rule,"quote-spacing-$name")
             rule.runOnIdle{current=null};rule.waitForIdle()
         }
-        assertEquals("Plain text and a margin-free HTML line have the same extent",heights[0],heights[1],2*density)
+        // The editor and the plain reader use 15px/1.4 since 0.5.74. The HTML
+        // default is 16px/1.55. Each sample must occupy exactly its own line box.
+        assertEquals("Plain line without a trailing blank",15f*1.4f*density,heights[0],2*density)
+        assertEquals("HTML line without a trailing blank",16f*1.55f*density,heights[1],2*density)
         assertTrue("Sender-defined bottom padding remains part of the HTML content",heights[2]>heights[1]+24*density)
     }
     @Test fun collapsedHistoryHasOneGapAfterPlainAndHtmlTrailingFormatting() {
@@ -505,10 +484,11 @@ class ReaderDeviceTest {
         }}}
         val body="Ответ\n\nOn Thu, 12 Nov 2026, Person <p@example.com> wrote:\n> Earlier text"
         val suffix="<div class='gmail_attr'>On Thu, 12 Nov 2026, Person &lt;p@example.com&gt; wrote:</div><blockquote class='gmail_quote'><p>Earlier text</p></blockquote>"
-        val cases=listOf("plain" to "","author-brs" to "<div>Ответ<div><br></div></div>",
+        val cases=listOf("plain" to "", "html" to "<div>Ответ</div>",
+            "author-brs" to "<div>Ответ<div><br></div></div>",
             "paragraph-brs" to "<p style='margin-top:0'>Ответ</p><br><br>",
             "wrapper-padding" to "<div style='padding-bottom:40px;margin-bottom:24px'><p style='margin-top:0'>Ответ</p><div><br></div></div>")
-        var baseline: Float?=null
+        var plainHtmlLine: Float?=null
         val density=rule.activity.resources.displayMetrics.density
         cases.forEachIndexed{index,(name,html)->
             rule.runOnIdle{current=message.copy(id="collapsed-gap-$index",body=body,htmlBody=if(html.isBlank())""else html+suffix)}
@@ -517,7 +497,10 @@ class ReaderDeviceTest {
             val bounds=rule.onNodeWithTag("mail-body").fetchSemanticsNode().boundsInRoot
             val capsule=rule.onNodeWithTag("history-capsule",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
             assertEquals("Same visual gap for $name",12*density,capsule.top-bounds.bottom,2f)
-            if(baseline==null)baseline=bounds.height else assertEquals("No invisible tail remains for $name",baseline!!,bounds.height,2*density)
+            if(name=="html") plainHtmlLine=bounds.height
+            val lineHeight=if(name=="plain")15f*1.4f*density else 16f*1.55f*density
+            assertEquals("One line of the declared font for $name",lineHeight,bounds.height,2*density)
+            if(html.isNotBlank()) assertEquals("No invisible tail remains for $name",checkNotNull(plainHtmlLine),bounds.height,2*density)
             saveDeviceScreenshot(rule,"collapsed-gap-$name")
             rule.runOnIdle{current=null};rule.waitForIdle()
         }
@@ -632,9 +615,17 @@ class ReaderDeviceTest {
         val view=loaded()
         rule.waitUntil(15000){var ready=false;rule.runOnUiThread{ready=view.progress==100};ready}
         rule.waitUntil(15000){rule.onAllNodesWithText("Подготавливаем письмо…").fetchSemanticsNodes().isEmpty()}
-        rule.waitUntil(15000){NativeHistoryControl(rule,"Предыдущие сообщения: 1").exists()}
+        // Measure the rendered capsule, even when WebView omits the virtual
+        // accessibility subtree on this frame. Never scroll to the target.
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
-        val original=history.fetchSemanticsNode().boundsInRoot.top
+        history.assertExpanded(false)
+        fun visibleTop(): Float {
+            val presented=java.util.concurrent.atomic.AtomicBoolean(false)
+            rule.runOnUiThread { view.afterVisualLayout { presented.set(true) } }
+            rule.waitUntil(15_000){presented.get()}
+            return rule.paintedHistoryCapsule().y
+        }
+        val original=visibleTop()
         var initialHeight=0
         rule.runOnIdle{initialHeight=view.height}
         val tolerance=2f*view.resources.displayMetrics.density
@@ -650,18 +641,19 @@ class ReaderDeviceTest {
             rule.onAllNodesWithContentDescription("Вернуть исходный масштаб").assertCountEquals(0)
             // Observe the resting layout, not the gesture itself: geometry must be frozen.
             rule.waitForIdle()
-            val settled=history.fetchSemanticsNode().boundsInRoot.top
+            val settled=visibleTop()
             Thread.sleep(1200)
             rule.waitForIdle()
-            val top=history.fetchSemanticsNode().boundsInRoot.top
+            val top=visibleTop()
             rule.runOnIdle{android.util.Log.i("MailReaderGeometry","small cycle=$cycle viewHeight=${view.height} documentHeight=${view.contentHeight} scale=${view.scale} historyTop=$top")}
             assertEquals("History must stop moving when the native scale settles",settled,top,tolerance)
             rule.runOnIdle{assertEquals("Window height must not track a small pinch",initialHeight,view.height)}
             rule.runOnIdle{view.resetZoom()}
             rule.waitUntil(10000){var restored=false;rule.runOnUiThread{restored=view.scale<scaleBefore*1.002f};restored}
             rule.waitForIdle()
-            val returned=history.fetchSemanticsNode().boundsInRoot.top
+            val returned=visibleTop()
             assertEquals("History must return together with the scale",original,returned,tolerance)
+            history.assertExpanded(false)
         }
     }
     @Test fun zoomingHtmlHidesAllChromeWithoutReplacingTheWebView() {
@@ -681,8 +673,9 @@ class ReaderDeviceTest {
         rule.onNodeWithText("Длинное письмо").assertIsNotDisplayed()
         rule.onNodeWithText("Вложения").assertIsNotDisplayed()
         rule.onNodeWithContentDescription("Показать изображения").assertIsDisplayed()
-        assertTrue("Image action must stay above reply",rule.onNodeWithContentDescription("Показать изображения").fetchSemanticsNode().boundsInRoot.bottom < rule.onNodeWithContentDescription("Ответить или переслать").fetchSemanticsNode().boundsInRoot.top)
-        rule.onNodeWithContentDescription("Ответить или переслать").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Ответить на письмо").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Переслать письмо").assertDoesNotExist()
+        assertTrue("Image action must stay above reset",rule.onNodeWithContentDescription("Показать изображения").fetchSemanticsNode().boundsInRoot.bottom < rule.onNodeWithContentDescription("Вернуть исходный масштаб").fetchSemanticsNode().boundsInRoot.top)
         rule.runOnIdle{
             assertSame(view,webView())
             val location=IntArray(2);view.getLocationOnScreen(location)
@@ -835,8 +828,10 @@ class ReaderDeviceTest {
         rule.onRoot().performTouchInput{down(center);up()}
         rule.runOnIdle{view.scrollContent(Int.MAX_VALUE);assertFalse(view.canScrollVertically(1))}
         rule.onRoot().performTouchInput{swipe(center,center+Offset(0f,-450f),600)}
-        rule.waitForIdle();rule.onNodeWithContentDescription("Ответить или переслать").assertIsDisplayed().performClick()
-        rule.onNodeWithText("Переслать").assertIsDisplayed();rule.onNodeWithContentDescription("Закрыть действия").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed().assertHasClickAction()
+        rule.onNodeWithContentDescription("Переслать письмо").assertIsDisplayed().assertHasClickAction()
+        rule.onNodeWithContentDescription("Закрыть действия").assertDoesNotExist()
         saveDeviceScreenshot(rule,"html-long")
         rule.runOnIdle{view.scrollContent(Int.MIN_VALUE)}
         // Returning also traverses the footer and header, which together exceed 500 physical
@@ -855,7 +850,7 @@ class ReaderDeviceTest {
             rule.runOnIdle{assertNull(previous.parent);visible.value=true}
             val next=loaded();assertNotSame(previous,next)
         }
-        rule.onNodeWithContentDescription("Ответить или переслать").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed()
     }
     @Test fun coldReaderPreparationKeepsNativeViewsOnTheMainLooper() {
         var current by mutableStateOf<MailItem?>(null)
@@ -882,9 +877,11 @@ class ReaderDeviceTest {
         rule.setContent{MailTheme{reader(message.copy(body=body,htmlBody=html))}}
         val view=loaded()
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
-        history.assertExists()
+        history.assertExpanded(false)
+        rule.paintedHistoryCapsule()
         if(expanded) {
-            if(rich)changeHistory(view,history,true) else history.performScrollTo().performClick()
+            changeHistory(view,history,true,::tapPaintedHistoryCapsule)
+            assertEquals("The old text must be visible once before the crash",1,matches(view,"Старое письмо до сбоя"))
         }
         rule.runOnIdle{view.loadUrl("chrome://crash")}
         rule.waitUntil(15_000){rule.onAllNodesWithText("Показываем текстовую версию письма").fetchSemanticsNodes().isNotEmpty()}
@@ -894,11 +891,10 @@ class ReaderDeviceTest {
         rule.onNodeWithText(body).performScrollTo().assertIsDisplayed()
         rule.onAllNodesWithContentDescription("Предыдущие сообщения: 1").assertCountEquals(0)
         rule.runOnIdle{assertNull(webView())}
-        rule.onNodeWithContentDescription("Ответить или переслать").performClick()
-        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed().assertHasClickAction()
-        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        rule.waitUntil(5_000){rule.onAllNodesWithContentDescription("Ответить на письмо").fetchSemanticsNodes().isEmpty()}
-        rule.onAllNodesWithContentDescription("Ответить на письмо").assertCountEquals(0)
+        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription("Переслать письмо").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.runOnIdle { assertEquals(1,replies);assertEquals(1,forwards) }
+        rule.onNodeWithContentDescription("Закрыть действия").assertDoesNotExist()
     }
     @Test fun collapsedHtmlHistoryRemainsReadableAfterRendererCrash() {
         assertCompleteFallbackAfterHistoryCrash(expanded=false)
@@ -917,11 +913,10 @@ class ReaderDeviceTest {
         rule.runOnIdle{view.loadUrl("chrome://crash")}
         rule.waitUntil(15_000){rule.onAllNodesWithText("Показываем текстовую версию письма").fetchSemanticsNodes().isNotEmpty()}
         rule.onNodeWithText("Текст после сбоя просмотрщика").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Ответить или переслать").performClick()
-        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed().assertHasClickAction()
-        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        rule.waitUntil(5_000){rule.onAllNodesWithContentDescription("Ответить на письмо").fetchSemanticsNodes().isEmpty()}
-        rule.onAllNodesWithContentDescription("Ответить на письмо").assertCountEquals(0)
+        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription("Переслать письмо").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.runOnIdle { assertEquals(1,replies);assertEquals(1,forwards) }
+        rule.onNodeWithContentDescription("Закрыть действия").assertDoesNotExist()
         rule.runOnIdle{assertNull(webView())}
         saveDeviceScreenshot(rule,"html-fallback")
     }
@@ -1001,7 +996,7 @@ class ReaderDeviceTest {
         val quote=unifiedHistoryView()
         assertEquals(1,matches(quote,"Тест HTML-письма"));assertEquals(1,matches(quote,"Контактор"))
         assertEquals(1,matches(main,"Контактор"))
-        paintedHistoryCapsule()
+        rule.paintedHistoryCapsule()
         saveDeviceScreenshot(rule,"rich-reply-expanded")
         var generation=0L;rule.runOnIdle{generation=quote.documentGeneration()}
         rule.onNodeWithContentDescription("Оригинальный масштаб HTML").performClick()
@@ -1011,7 +1006,7 @@ class ReaderDeviceTest {
             assertFalse(quote.settings.javaScriptEnabled)
             assertTrue("Original width must be available to pan",quote.canScrollHorizontally(1))
         }
-        paintedHistoryCapsule()
+        rule.paintedHistoryCapsule()
         saveDeviceScreenshot(rule,"rich-reply-original")
         rule.onNodeWithContentDescription("Подогнать HTML по ширине").performClick()
         rule.onNodeWithContentDescription("Оригинальный масштаб HTML").assertExists()

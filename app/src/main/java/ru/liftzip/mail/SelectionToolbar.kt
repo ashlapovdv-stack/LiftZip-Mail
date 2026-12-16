@@ -81,7 +81,7 @@ internal fun SelectionToolbar(style: MailStyle, count: Int, enabled: Boolean, ac
             }
         }
         Column(Modifier.fillMaxWidth()) {
-            val height = if (!inline) ActionSize else if (style == MailStyle.STANDARD) 64.dp else DecorativeHeaderHeight
+            val height = if (!inline) ActionSize else if (style == MailStyle.STANDARD) maxOf(64.dp, DecorativeHeaderHeight) else DecorativeHeaderHeight
             Row(Modifier.fillMaxWidth().heightIn(min = height), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClear, enabled = enabled, colors = buttonColors, modifier = Modifier.size(ActionSize)) {
                     Icon(Icons.Outlined.Close, "Снять выделение")
@@ -101,7 +101,7 @@ internal fun SelectionToolbar(style: MailStyle, count: Int, enabled: Boolean, ac
                 }
                 if (inline) shortcuts()
                 IconButton(onClick = onDelete, enabled = enabled, colors = buttonColors, modifier = Modifier.size(ActionSize)) {
-                    Icon(SelectionIcons.delete, "Удалить выбранные письма")
+                    Icon(MailIcons.delete, "Удалить выбранные письма")
                 }
                 Box {
                     IconButton(onClick = { menu = true }, enabled = enabled, colors = buttonColors,

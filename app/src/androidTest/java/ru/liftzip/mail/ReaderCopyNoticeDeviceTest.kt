@@ -48,7 +48,7 @@ class ReaderCopyNoticeDeviceTest {
         val notice = rule.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
         val header = rule.onNodeWithTag("reader-message-header").fetchSemanticsNode().boundsInRoot
         val viewport = rule.onNodeWithTag("reader-viewport").fetchSemanticsNode().boundsInRoot
-        val reply = rule.onNodeWithContentDescription("Ответить или переслать").fetchSemanticsNode().boundsInRoot
+        val reply = rule.onNode(hasContentDescription("Ответить на письмо") or hasContentDescription("Ответить или переслать")).fetchSemanticsNode().boundsInRoot
         assertTrue("Copy notice overlaps the message header", notice.top > header.bottom)
         assertTrue("Copy notice must be in the lower half above reply",
             notice.top > viewport.center.y && notice.bottom < reply.top)

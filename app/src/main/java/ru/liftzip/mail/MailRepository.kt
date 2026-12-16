@@ -132,6 +132,9 @@ class MailRepository internal constructor(private val context: Context, private 
     private var nextFlagVersion=0L
     private val state=MutableStateFlow(MailSnapshot())
     val snapshot=state.asStateFlow()
+    // A layout switch has no effect on mail, cached messages or notification reconciliation.
+    private val layout = MutableStateFlow(MailLayout.BY_DATE)
+    internal val mailLayout = layout.asStateFlow()
     private val startup=MutableStateFlow<MailSnapshot?>(null)
     internal val startupInbox=startup.asStateFlow()
 
@@ -163,6 +166,7 @@ class MailRepository internal constructor(private val context: Context, private 
         val coroutine=currentCoroutineContext()
         coordinator.data {
             if(loaded)return@data
+            layout.value = AppearancePreferences.readLayout(settings)
             val accounts=db.accounts()
             AccountColorSlots.assign(accounts).zip(accounts).filter{(assigned,old)->assigned.colorSlot!=old.colorSlot}
                 .forEach{(assigned,_)->db.updateAccount(assigned,resetInbox=false)}
@@ -770,6 +774,11 @@ class MailRepository internal constructor(private val context: Context, private 
         require(id==null || db.accounts().any{it.id==id}){"Ящик не найден."}
         settings.edit().putString("default-sender",id).apply();refresh()
     }}
+    fun setMailLayout(choice: MailLayout) {
+        // Settings have already been loaded on the IO dispatcher. apply() persists asynchronously.
+        AppearancePreferences.writeLayout(settings, choice)
+        layout.value = choice
+    }
     suspend fun setStyle(style: MailStyle)=withContext(Dispatchers.IO){coordinator.data{
         AppearancePreferences.write(settings,style);refresh(messages=state.value.messages)
     }}

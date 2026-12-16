@@ -1,5 +1,14 @@
 package ru.liftzip.mail
 
+enum class MailLayout(val key: String, val title: String, val detail: String) {
+    BY_DATE("by-date", "У даты", "Аватарки и цветные стрелки рядом с датой"),
+    LABELS("labels", "С подписями", "Без аватарок. Под текстом — ящик и отметки «Вы ответили» или «Вы переслали»");
+
+    companion object {
+        fun fromKey(key: String?) = entries.firstOrNull { it.key == key } ?: BY_DATE
+    }
+}
+
 enum class MailStyle(val key: String,val title: String,val detail: String) {
     STANDARD("standard","Стандартный","Привычный вид приложения"),
     COZY("cozy","Уютный","Тёплый фон и кот на ветке"),

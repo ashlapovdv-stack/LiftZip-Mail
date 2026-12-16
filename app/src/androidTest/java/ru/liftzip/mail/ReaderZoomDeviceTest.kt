@@ -253,6 +253,8 @@ class ReaderZoomDeviceTest {
         rule.onNodeWithContentDescription("Назад").assertIsDisplayed()
         rule.onNodeWithText("Длинное письмо").assertIsDisplayed()
         rule.onNodeWithContentDescription("Показать изображения").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Переслать письмо").assertIsDisplayed()
         screenshot("reader-initial")
         val focus=center();val density=view.resources.displayMetrics.density
         val sampler=FrameSampler(view,focus.y);sampler.start()
@@ -265,7 +267,9 @@ class ReaderZoomDeviceTest {
         rule.onNodeWithContentDescription("Назад").assertIsNotDisplayed()
         rule.onNodeWithText("Длинное письмо").assertIsNotDisplayed()
         rule.onNodeWithContentDescription("Показать изображения").assertIsDisplayed()
-        assertTrue("Image action must stay above reply",rule.onNodeWithContentDescription("Показать изображения").fetchSemanticsNode().boundsInRoot.bottom < rule.onNodeWithContentDescription("Ответить или переслать").fetchSemanticsNode().boundsInRoot.top)
+        rule.onNodeWithContentDescription("Ответить на письмо").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Переслать письмо").assertDoesNotExist()
+        assertTrue("Image action must stay above reset",rule.onNodeWithContentDescription("Показать изображения").fetchSemanticsNode().boundsInRoot.bottom < rule.onNodeWithContentDescription("Вернуть исходный масштаб").fetchSemanticsNode().boundsInRoot.top)
         screenshot("reader-zoom-hidden")
         rule.onNodeWithContentDescription("Вернуть исходный масштаб").performClick()
         rule.waitUntil(10_000){var initial=false;rule.runOnUiThread{initial=view.atInitialScale()};initial}
@@ -273,6 +277,8 @@ class ReaderZoomDeviceTest {
         rule.onNodeWithContentDescription("Назад").assertIsDisplayed()
         rule.onNodeWithText("Длинное письмо").assertIsDisplayed()
         rule.onNodeWithContentDescription("Показать изображения").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Переслать письмо").assertIsDisplayed()
         screenshot("reader-reset")
         rule.runOnIdle{assertSame(view,webView())}
     }
@@ -367,7 +373,7 @@ class ReaderZoomDeviceTest {
         rule.waitUntil(15_000){count.get()>=0}
         assertEquals("History control must remain in the native document",1,count.get())
         rule.runOnIdle{view.setFindListener(null);view.clearMatches()}
-        rule.onNodeWithContentDescription("Ответить или переслать").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Ответить на письмо").assertIsDisplayed()
     }
 
     @Test fun pinchFromPartiallyHiddenToolbarKeepsScreenGeometryStable() {
@@ -470,7 +476,11 @@ class ReaderZoomDeviceTest {
         rule.setContent{MailTheme{reader(wide)}}
         val view=loaded()
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
-        history.performScrollTo().assertIsDisplayed().performClick()
+        // This fixture fits on screen. Use the actual target instead of scrolling
+        // via find-in-page, which selects text before the scale test starts.
+        history.assertExpanded(false)
+        val target = rule.paintedHistoryCapsule()
+        rule.onRoot().performTouchInput { click(target) }
         history.assertExpanded(true)
         rule.waitUntil(30_000){var ready=false;rule.runOnUiThread{ready=view.interactionEnabled && view.progress==100};ready}
         var generation=0L

@@ -20,13 +20,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 val LocalMailStyle=staticCompositionLocalOf{MailStyle.STANDARD}
+internal val LocalMailLayout = staticCompositionLocalOf { MailLayout.BY_DATE }
 object AppearancePreferences {
+    private const val LAYOUT = "mail-layout"
+    fun readLayout(prefs: SharedPreferences) = MailLayout.fromKey(prefs.getString(LAYOUT, null))
+    fun writeLayout(prefs: SharedPreferences, layout: MailLayout) {
+        prefs.edit().putString(LAYOUT, layout.key).apply()
+    }
     fun read(prefs: SharedPreferences)=MailStyle.fromKey(prefs.getString("mail-style",null))
     fun write(prefs: SharedPreferences,style: MailStyle){prefs.edit().putString("mail-style",style.key).apply()}
 }
@@ -50,14 +58,43 @@ val MailStyle.navAccent: Color get()=if(this==MailStyle.COZY)Color(0xFF356331)el
 internal val DecorativeHeaderHeight
     @Composable get() = maxOf(64.dp, (44f * LocalDensity.current.fontScale + 10f).dp)
 
-@Composable fun DecorativeHeader(title: String,account: String,onMenu: ()->Unit) {
+@Composable internal fun MailboxHeading(title: String, account: String, total: Int?, unread: Int, decorative: Boolean) {
+    val ink = if (decorative) Color(0xFF171D28) else MaterialTheme.colorScheme.onSurface
+    val secondary = if (decorative) Color(0xFF394F67) else MaterialTheme.colorScheme.onSurfaceVariant
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f, fill = false), maxLines=1, overflow=TextOverflow.Ellipsis,
+                color=ink, fontSize=21.sp, lineHeight=26.sp, fontWeight=FontWeight.SemiBold)
+            if (unread > 0) {
+                Spacer(Modifier.width(8.dp))
+                Text(unread.toString(), Modifier.background(MailIcons.blue, CircleShape)
+                    .clearAndSetSemantics { contentDescription = "Непрочитанных: $unread" }
+                    .padding(horizontal=7.dp, vertical=1.dp),
+                    color=Color.White, fontWeight=FontWeight.SemiBold, fontSize=13.sp, lineHeight=18.sp, maxLines=1)
+            }
+        }
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text(account,Modifier.weight(1f,fill=false),maxLines=1,overflow=TextOverflow.Ellipsis,
+                color=secondary,fontSize=13.sp,lineHeight=18.sp)
+            if(total!=null) {
+                val unit = when {
+                    total%100 in 11..14 -> "писем"
+                    total%10==1 -> "письмо"
+                    total%10 in 2..4 -> "письма"
+                    else -> "писем"
+                }
+                Text("  ·  $total $unit", maxLines=1, color=secondary,fontSize=13.sp,lineHeight=18.sp)
+            }
+        }
+    }
+}
+
+@Composable fun DecorativeHeader(title: String,account: String,onMenu: ()->Unit,total: Int?=null,unread: Int=0) {
     Box(Modifier.fillMaxWidth().height(DecorativeHeaderHeight)) {
         Row(Modifier.align(Alignment.CenterStart).padding(start=12.dp).fillMaxWidth(0.76f),verticalAlignment=Alignment.CenterVertically) {
             HeaderButton(onMenu){Icon(Icons.Outlined.Menu,"Выбрать ящик")}
-            Column(Modifier.padding(start=12.dp)) {
-                Text(title,maxLines=1,overflow=TextOverflow.Ellipsis,color=Color(0xFF171D28),fontSize=20.sp,lineHeight=25.sp,fontWeight=FontWeight.SemiBold)
-                Text(account,maxLines=1,overflow=TextOverflow.Ellipsis,color=Color(0xFF49505C),fontSize=13.sp,lineHeight=18.sp)
-            }
+            Spacer(Modifier.width(12.dp))
+            MailboxHeading(title,account,total,unread,decorative=true)
         }
     }
 }

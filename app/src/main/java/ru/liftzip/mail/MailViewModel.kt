@@ -44,6 +44,8 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
     private val query = MutableStateFlow(MailboxQuery())
     private val unreadScope=MutableStateFlow(UnreadScope())
     val state=mutable.asStateFlow()
+    internal val mailLayout = repo.mailLayout
+    fun setMailLayout(choice: MailLayout) = repo.setMailLayout(choice)
     internal val backgroundEvents=mailApp.backgroundJournal.events
     init {
         viewModelScope.launch { repo.archiveStatus.collect { archive->mutable.update{it.copy(archive=archive)} } }

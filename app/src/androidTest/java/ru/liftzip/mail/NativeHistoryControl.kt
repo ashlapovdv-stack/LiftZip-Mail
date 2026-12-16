@@ -8,11 +8,42 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.jsoup.Jsoup
+
+// These fixtures have no other grey fill in the left quarter of the reader.
+internal fun ComposeContentTestRule.paintedHistoryCapsule(): Offset {
+    val root = onRoot()
+    var target: Offset? = null
+    waitUntil(15_000) {
+        val pixels = root.captureToImage().toPixelMap()
+        find@ for (y in pixels.height / 5 until pixels.height * 3 / 4 step 2) {
+            for (x in 0 until pixels.width / 4 - 8 step 2) {
+                val solid = (0..8 step 2).all { dx ->
+                    (0..4 step 2).all { dy ->
+                        val pixel = pixels[x + dx, y + dy]
+                        kotlin.math.abs(pixel.red - 230f / 255f) < 0.005f &&
+                            kotlin.math.abs(pixel.green - pixel.red) < 0.005f &&
+                            kotlin.math.abs(pixel.blue - pixel.red) < 0.005f
+                    }
+                }
+                if (solid) {
+                    target = Offset(x + 4f, y + 2f)
+                    break@find
+                }
+            }
+        }
+        target != null
+    }
+    return checkNotNull(target)
+}
 
 /** Tests interact with the actual WebView accessibility button, not a Compose proxy. */
 internal class NativeHistoryControl(

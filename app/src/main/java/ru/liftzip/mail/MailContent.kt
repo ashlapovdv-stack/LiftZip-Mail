@@ -7,7 +7,34 @@ object MailContent {
     private val whitespace=Regex("\\s+")
     /** Some senders put image alt markers in their text/plain alternative. Keep the source intact. */
     internal fun withoutImageLabels(body: String)=imageLabels.replace(body,"").replace("\uFFFC","")
-    fun snippet(body: String)=withoutImageLabels(body).replace(whitespace," ").trim()
+    // Only the list excerpt is normalised. Preserve part numbers, filenames and the stored body.
+    private val separator = Regex("""(?:--|[-_—–=]{3,})(?:\s+[-_—–=]{2,})*""")
+    private fun isRule(line: String) = line.isBlank() || separator.matches(line.trim())
+    fun snippet(body: String) = withoutImageLabels(body).lineSequence()
+        .dropWhile(::isRule).joinToString(" ").replace(whitespace," ").trim()
+
+    internal data class ListPreview(val text: String, val hasFiles: Boolean)
+
+    internal fun listPreview(message: MailItem): ListPreview {
+        val received = message.attachments.filter {
+            it.explicitAttachment || it.contentId.isBlank() || !it.mime.startsWith("image/", true)
+        }
+        val outgoing = message.outgoing.filter { it.contentId.isBlank() }
+        val count = received.size + outgoing.size
+        val excerpt = message.body.take(PREVIEW_LENGTH)
+        val text = snippet(excerpt)
+        val firstLine = excerpt.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+        val description = when {
+            count > 0 && (text.isEmpty() || firstLine == "--") -> {
+                val known = received.all { it.size >= 0 } && outgoing.all { it.size >= 0 }
+                val size = received.sumOf { it.size.toLong() } + outgoing.sumOf { it.size }
+                draftFileCount(count) + if (known) " · " + draftFileSize(size) else ""
+            }
+            !hasListPreview(message) -> "Текст загрузится при открытии"
+            else -> text
+        }
+        return ListPreview(description, count > 0)
+    }
     /** A body trimmed to the list excerpt remains useful even when the full message is evicted. */
     internal fun hasListPreview(message: MailItem) =
         message.contentCached || message.body.isNotEmpty() || message.cacheBytes>0

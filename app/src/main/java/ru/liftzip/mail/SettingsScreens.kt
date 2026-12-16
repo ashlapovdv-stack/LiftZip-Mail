@@ -10,6 +10,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -58,7 +61,7 @@ import java.util.Locale
         OutlinedButton(onClick=onAdd,enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Icon(Icons.Outlined.Add,null);Spacer(Modifier.width(8.dp));Text("Добавить ящик")}
         HorizontalDivider(Modifier.padding(vertical=4.dp))
         SettingsLink("Получение и уведомления","Интервалы проверки и уведомления Android"){onSection("delivery")}
-        SettingsLink("Внешний вид","Стиль приложения и панели при прокрутке"){onSection("appearance")}
+        SettingsLink("Внешний вид","Вид писем, тема и панели при прокрутке"){onSection("appearance")}
         val sender=s.accounts.find{it.id==s.defaultAccountId}
         SettingsLink("Отправитель по умолчанию",sender?.email?:"Ящик открытой папки"){onSection("sender")}
         SettingsLink("Загрузка истории","Все папки выбранных ящиков для чтения и поиска без интернета",onHistory)
@@ -67,7 +70,7 @@ import java.util.Locale
     }
 }
 
-@Composable fun AppearanceSettingsScreen(s: UiState,onBack: ()->Unit,onAutoHide: (Boolean)->Unit,onStyle: (MailStyle)->Unit) {
+@Composable fun AppearanceSettingsScreen(s: UiState,onBack: ()->Unit,onAutoHide: (Boolean)->Unit,onStyle: (MailStyle)->Unit,onLayout: (MailLayout)->Unit) {
     val context=LocalContext.current
     var contactAccess by remember{mutableStateOf(hasContactPhotoPermission(context))}
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){contactAccess=it}
@@ -76,6 +79,19 @@ import java.util.Locale
         onStopOrDispose { }
     }
     SettingsPage("Внешний вид",onBack) {
+        Text("Вид писем",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+        val selected = LocalMailLayout.current
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
+            MailLayout.entries.forEach { option ->
+                ListItem(
+                    headlineContent = { Text(option.title, fontWeight=FontWeight.Medium) },
+                    supportingContent = { Text(option.detail) },
+                    leadingContent = { RadioButton(selected == option, onClick = null) },
+                    modifier = Modifier.fillMaxWidth().selectable(selected == option, role = Role.RadioButton) { onLayout(option) }
+                )
+            }
+        }
+        HorizontalDivider()
         Text("Стиль приложения",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
         MailStyle.entries.forEach{style->StyleChoice(style,s.style==style){onStyle(style)}}
         HorizontalDivider(Modifier.padding(vertical=8.dp))
