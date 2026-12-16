@@ -8,6 +8,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -44,6 +45,13 @@ class ReaderCopyNoticeDeviceTest {
             assertEquals(url, manager.primaryClip!!.getItemAt(0).text.toString())
         }
         assertEquals(before, body.fetchSemanticsNode().boundsInRoot)
+        val notice = rule.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
+        val header = rule.onNodeWithTag("reader-message-header").fetchSemanticsNode().boundsInRoot
+        val viewport = rule.onNodeWithTag("reader-viewport").fetchSemanticsNode().boundsInRoot
+        val reply = rule.onNodeWithContentDescription("Ответить или переслать").fetchSemanticsNode().boundsInRoot
+        assertTrue("Copy notice overlaps the message header", notice.top > header.bottom)
+        assertTrue("Copy notice must be in the lower half above reply",
+            notice.top > viewport.center.y && notice.bottom < reply.top)
         val frame = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
         try {
             rule.activity.openFileOutput("reader-copy-notice.png", 0).use {

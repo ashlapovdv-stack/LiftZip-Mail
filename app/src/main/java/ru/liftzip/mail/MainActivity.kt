@@ -1130,7 +1130,19 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
             }
     }
     BackHandler(enabled=actionsExpanded){actionsExpanded=false}
-    Scaffold(containerColor=Color.White,floatingActionButton={
+    Scaffold(containerColor=Color.White,snackbarHost={
+        // Scaffold anchors the notice above the reader actions. Leave space for the clipboard preview.
+        key(identity) {
+            SnackbarHost(copyNotice, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 32.dp)) { notice ->
+                Row(Modifier.background(Color(0xFF243247), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.CheckCircle, null, Modifier.size(20.dp), tint = Color(0xFF99D3FF))
+                    Text(notice.visuals.message, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    },floatingActionButton={
         Row(verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         if((currentContent?.message?:m).htmlBody.isNotBlank() && !rendererFailed.value)SmallFloatingActionButton(
             onClick={originalHtmlScale=!originalHtmlScale},shape=CircleShape,containerColor=readerColors.primary,contentColor=Color.White,
@@ -1236,19 +1248,6 @@ private fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis
             Spacer(Modifier.height(100.dp))
         }
         toolbar()
-        // Keep feedback above the system clipboard preview and outside the scrolling letter.
-        key(identity) {
-            SnackbarHost(copyNotice, Modifier.align(Alignment.TopCenter)
-                .padding(top = with(LocalDensity.current) { scroll.toolbar.height.toDp() } + 4.dp)
-                .padding(horizontal = 16.dp)) { notice ->
-                Row(Modifier.background(Color(0xFF243247), RoundedCornerShape(22.dp))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Outlined.CheckCircle, null, Modifier.size(20.dp), tint = Color(0xFF99D3FF))
-                    Text(notice.visuals.message, color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
         if(showLoading)CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp)
             .testTag("reader-opening-progress").semantics{contentDescription="Загрузка письма"},strokeWidth=2.dp)
         val showHorizontal by remember(scroll){derivedStateOf{scroll.horizontal.let{it.range>it.extent && it.extent>0}}}
