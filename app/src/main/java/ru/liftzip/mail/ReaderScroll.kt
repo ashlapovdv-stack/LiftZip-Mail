@@ -31,10 +31,13 @@ class ReaderScroll(val outer: ScrollState) {
     var horizontal by mutableStateOf(HorizontalScrollMetrics())
     private val windows=LinkedHashMap<MailHtmlWebView,Int>()
     fun position(body: MailHtmlWebView,top: Int){if(body in windows)windows[body]=outer.value+top-viewportTop}
+    internal val drag=VerticalDrag()
     val connection=object: NestedScrollConnection {
         override fun onPreScroll(available: Offset,source: NestedScrollSource): Offset {
-            if(view==null || pinchActive)return Offset.Zero
-            return Offset(0f,-scroll(-available.y))
+            if(pinchActive)return Offset.Zero
+            if(source==NestedScrollSource.UserInput)
+                return Offset(0f,-drag.consume(-available.y,::scroll))
+            return if(view==null)Offset.Zero else Offset(0f,-scroll(-available.y))
         }
     }
     fun scroll(pixels: Float): Float {

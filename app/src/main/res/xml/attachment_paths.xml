@@ -4,4 +4,5 @@
     <files-path name="inline-photos" path="inline-photos/" />
     <files-path name="forwarded" path="forwarded/" />
     <files-path name="queued-attachments" path="outbox-files/" />
+    <files-path name="draft-files" path="draft-files/" />
 </paths>

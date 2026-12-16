@@ -104,6 +104,7 @@ internal class ComposeEditorWebView(context: Context,val draftId: String,initial
         }
         val nonce=UUID.randomUUID().toString()
         val previewHtml=org.jsoup.Jsoup.parseBodyFragment(ComposerHtml.clean(initial)).also { doc->
+            doc.outputSettings().prettyPrint(false)
             doc.select("img[src^=cid:]").forEach { img->
                 val cid=img.attr("src").substring(4)
                 previews[cid]?.let { uri->img.attr("data-liftzip-cid",cid);img.attr("src",imageUrl(uri)) }
@@ -111,7 +112,7 @@ internal class ComposeEditorWebView(context: Context,val draftId: String,initial
         }.body().html()
         val csp="default-src 'none'; script-src 'nonce-$nonce'; style-src 'unsafe-inline'; img-src https://compose.liftzip.invalid/inline/; frame-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'"
         loadDataWithBaseURL("https://compose.liftzip.invalid/", """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="$csp"><style>
-          html,body{margin:0;padding:0;background:white;color:#303030;font:16px/1.5 sans-serif}
+          html,body{margin:0;padding:0;background:white;color:#303030;font:${HtmlMail.PLAIN_FONT}}
           #editor{box-sizing:border-box;min-height:280px;padding:16px;outline:none;overflow-wrap:anywhere}
           #editor:empty:before{content:'Текст письма';color:#777;pointer-events:none}
           #editor img{max-width:100%;height:auto} #editor table{max-width:100%!important}

@@ -3,6 +3,27 @@ package ru.liftzip.mail
 import java.util.Locale
 
 object AttachmentRules {
+    const val FILE_LIMIT = 20L * 1024 * 1024
+    const val TOTAL_LIMIT = 25L * 1024 * 1024
+    internal class SizeExceeded(reason: String) : IllegalArgumentException(reason)
+    internal fun checkSize(size: Long, previous: Long) {
+        if (size > FILE_LIMIT) throw SizeExceeded("размер файла превышает 20 МБ")
+        if (size > TOTAL_LIMIT - previous) throw SizeExceeded("общий размер вложений превышает 25 МБ")
+    }
+    internal fun copyBounded(input: java.io.InputStream, output: java.io.OutputStream,
+                             previous: Long, checkActive: () -> Unit = {}): Long {
+        val buffer = ByteArray(64 * 1024)
+        var size = 0L
+        while (true) {
+            checkActive()
+            val count = input.read(buffer)
+            if (count < 0) return size
+            size += count
+            checkSize(size, previous)
+            output.write(buffer, 0, count)
+        }
+    }
+
     const val THUMBNAIL_MAX_BYTES=12L*1024*1024
     fun safeName(name: String): String = name.substringAfterLast('/').substringAfterLast('\\')
         .replace(Regex("[\\p{Cntrl}<>:\"|?*]"), "_").trim().take(160)

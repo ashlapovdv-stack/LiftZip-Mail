@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,22 +47,23 @@ val MailStyle.navAccent: Color get()=if(this==MailStyle.COZY)Color(0xFF356331)el
 }
 
 // Contextual actions replace the toolbar's content, not its layout footprint.
-internal val DecorativeHeaderHeight=112.dp
+internal val DecorativeHeaderHeight
+    @Composable get() = maxOf(64.dp, (44f * LocalDensity.current.fontScale + 10f).dp)
 
 @Composable fun DecorativeHeader(title: String,account: String,onMenu: ()->Unit) {
     Box(Modifier.fillMaxWidth().height(DecorativeHeaderHeight)) {
-        Row(Modifier.align(Alignment.CenterStart).padding(start=14.dp,top=20.dp).fillMaxWidth(0.76f),verticalAlignment=Alignment.CenterVertically) {
+        Row(Modifier.align(Alignment.CenterStart).padding(start=12.dp).fillMaxWidth(0.76f),verticalAlignment=Alignment.CenterVertically) {
             HeaderButton(onMenu){Icon(Icons.Outlined.Menu,"Выбрать ящик")}
             Column(Modifier.padding(start=12.dp)) {
-                Text(title,maxLines=1,overflow=TextOverflow.Ellipsis,color=Color(0xFF171D28),fontSize=24.sp,fontWeight=FontWeight.Bold)
-                Text(account,maxLines=1,overflow=TextOverflow.Ellipsis,color=Color(0xFF49505C),fontSize=13.sp,modifier=Modifier.padding(vertical=8.dp))
+                Text(title,maxLines=1,overflow=TextOverflow.Ellipsis,color=Color(0xFF171D28),fontSize=20.sp,lineHeight=25.sp,fontWeight=FontWeight.SemiBold)
+                Text(account,maxLines=1,overflow=TextOverflow.Ellipsis,color=Color(0xFF49505C),fontSize=13.sp,lineHeight=18.sp)
             }
         }
     }
 }
 @Composable private fun HeaderButton(onClick: ()->Unit,enabled: Boolean=true,content: @Composable ()->Unit) {
-    Surface(shape=CircleShape,color=Color.White.copy(alpha=0.94f),contentColor=Color(0xFF303640)) {
-        IconButton(onClick=onClick,enabled=enabled,modifier=Modifier.size(40.dp),content=content)
+    Surface(shape=CircleShape,color=Color.White.copy(alpha=0.94f),contentColor=Color(0xFF1976E8)) {
+        IconButton(onClick=onClick,enabled=enabled,modifier=Modifier.size(44.dp),content=content)
     }
 }
 

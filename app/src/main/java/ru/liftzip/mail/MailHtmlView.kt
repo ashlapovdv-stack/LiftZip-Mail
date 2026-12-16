@@ -1,6 +1,8 @@
 package ru.liftzip.mail
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
@@ -8,6 +10,8 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.net.http.SslError
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.VelocityTracker
@@ -16,6 +20,7 @@ import android.view.ViewGroup
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.OverScroller
+import android.widget.Toast
 import android.webkit.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
@@ -136,11 +141,15 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
         retainedFrame=null
     }
     var scrollPage: ((Float)->Float)?=null
+    internal var linkCopied: (() -> Unit)? = null
     var onReleased: (()->Unit)?=null
     private val fling=OverScroller(context)
     private val touch=ViewConfiguration.get(context)
     private var velocity: VelocityTracker?=null
     private var startX=0f;private var startY=0f;private var lastY=0f
+    private val verticalDrag=VerticalDrag()
+    private var sampleTime=0L
+    private var sampleY=0f
     private var dragging=false;private var zooming=false;private var flingY=0
     // Pinch owns the native touch stream; chrome is driven independently by scroll.
     private var pinchGestureActive=false
@@ -173,6 +182,7 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
             layoutAlgorithm=WebSettings.LayoutAlgorithm.NORMAL
             builtInZoomControls=true;displayZoomControls=false
         }
+        setOnLongClickListener { copyPressedLink() }
         CookieManager.getInstance().setAcceptThirdPartyCookies(this,false)
         webViewClient=object: WebViewClient() {
             override fun shouldInterceptRequest(view: WebView,request: WebResourceRequest): WebResourceResponse {
@@ -246,6 +256,45 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
             }
         }
     }
+
+    // Let Chromium detect the hold and hit-test the actual link, including after zoom.
+    // Returning false outside anchors keeps normal text selection available.
+    private fun copyPressedLink(): Boolean {
+        if (!live || !interactionEnabled || dragging || zooming || externalPinchActive) return false
+        val hit = hitTestResult ?: return false
+        return when (hit.type) {
+            WebView.HitTestResult.SRC_ANCHOR_TYPE -> copyLink(hit.extra)
+            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE, WebView.HitTestResult.EMAIL_TYPE -> {
+                // For linked images extra is the image source, not the destination.
+                val revision = documentRevision
+                val reply = Handler(Looper.getMainLooper()) { message ->
+                    if (live && interactionEnabled && revision == documentRevision && isAttachedToWindow) {
+                        copyLink(message.data.getString("url"))
+                    }
+                    true
+                }
+                requestFocusNodeHref(reply.obtainMessage())
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun copyLink(raw: String?): Boolean {
+        val target = raw?.let(HtmlMail::link) ?: return false
+        // Reader controls and the private image map are never clipboard targets.
+        if (target.startsWith(HtmlMail.ORIGIN, ignoreCase = true)) return false
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
+        try {
+            clipboard.setPrimaryClip(ClipData.newPlainText("Ссылка", target))
+        } catch (_: SecurityException) {
+            Toast.makeText(context, "Не удалось скопировать ссылку", Toast.LENGTH_SHORT).show()
+            return true
+        }
+        linkCopied?.invoke() ?: Toast.makeText(context, "Ссылка скопирована", Toast.LENGTH_SHORT).show()
+        return true
+    }
+
     private fun restoreReadingAnchor(anchor: ReadingAnchor) {
         // A mode change can shrink the native extent below the saved zoomed
         // position. View.scrollTo does not enforce document bounds: restoring
@@ -386,6 +435,8 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
             MotionEvent.ACTION_DOWN->{
                 fling.abortAnimation();removeCallbacks(animateFling)
                 velocity?.recycle();velocity=VelocityTracker.obtain();track(event)
+                verticalDrag.reset()
+                sampleTime=event.eventTime;sampleY=event.rawY
                 startX=event.rawX;startY=event.rawY;lastY=event.rawY;dragging=false;zooming=false
                 parent?.requestDisallowInterceptTouchEvent(true)
             }
@@ -393,13 +444,20 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
             MotionEvent.ACTION_MOVE->{
                 track(event)
                 if(!zooming && event.pointerCount==1) {
+                    verticalDrag.sample(sampleY-event.rawY,event.eventTime-sampleTime,resources.displayMetrics.density)
+                    sampleTime=event.eventTime;sampleY=event.rawY
                     val dy=startY-event.rawY
                     if(!dragging && abs(dy)>touch.scaledTouchSlop && abs(dy)>abs(startX-event.rawX)) {
                         dragging=true
                         MotionEvent.obtain(event).also{it.action=MotionEvent.ACTION_CANCEL;super.onTouchEvent(it);it.recycle()}
                         lastY=startY-kotlin.math.sign(dy)*touch.scaledTouchSlop
                     }
-                    if(dragging){movePage(lastY-event.rawY);lastY=event.rawY;return true}
+                    if(dragging){
+                        val pixels=verticalDrag.step(lastY-event.rawY)
+                        lastY=event.rawY
+                        if(pixels!=0)movePage(pixels.toFloat())
+                        return true
+                    }
                 }
             }
             MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{
@@ -471,7 +529,7 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
         if(!live)return
         releaseRetainedFrame()
         live=false;ownsTouchStream=false;removeCallbacks(animateFling);fling.abortAnimation();velocity?.recycle();velocity=null
-        onReleased?.invoke();onReleased=null;scrollPage=null
+        onReleased?.invoke();onReleased=null;scrollPage=null;linkCopied=null
         if(!rendererGone)stopLoading()
         document=null;destroy()
     }
@@ -482,7 +540,7 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
 // resize between MOVE events and produces the observed 2104 -> 2517 -> 2104 content jumps.
 internal fun readerBodyHeight(normal: Int): Int=normal
 
-@Composable fun MailHtmlBody(message: MailItem,plain: String,history: HtmlMail.HistoryAnalysis,onInline: suspend (Attachment)->OpenedAttachment,onLink: (String)->Unit,scroll: ReaderScroll?=null,zoomed: Boolean=false,header: @Composable ()->Unit={},onZoomChanged: (Float)->Unit={},onPinchChanged: (Boolean)->Unit={},rendererFailed: MutableState<Boolean> = remember(message.id,message.contentVersion){mutableStateOf(false)},originalScale: Boolean=false,onContentReady: (() -> Unit)?=null,parentScroll: ReaderScroll?=null,afterContent: @Composable ()->Unit={},externalImageState: MutableState<Boolean>?=null,onImageAvailability: (Boolean)->Unit={},showImageControl: Boolean=true) {
+@Composable fun MailHtmlBody(message: MailItem,plain: String,history: HtmlMail.HistoryAnalysis,onInline: suspend (Attachment)->OpenedAttachment,onLink: (String)->Unit,scroll: ReaderScroll?=null,zoomed: Boolean=false,header: @Composable ()->Unit={},onZoomChanged: (Float)->Unit={},onPinchChanged: (Boolean)->Unit={},rendererFailed: MutableState<Boolean> = remember(message.id,message.contentVersion){mutableStateOf(false)},originalScale: Boolean=false,onContentReady: (() -> Unit)?=null,parentScroll: ReaderScroll?=null,afterContent: @Composable ()->Unit={},externalImageState: MutableState<Boolean>?=null,onImageAvailability: (Boolean)->Unit={},showImageControl: Boolean=true,onLinkCopied: (() -> Unit)?=null) {
     val context=LocalContext.current;val density=LocalDensity.current
     var localExternal by rememberSaveable(message.id){mutableStateOf(false)}
     val external=externalImageState?.value?:localExternal
@@ -598,6 +656,7 @@ internal fun readerBodyHeight(normal: Int): Int=normal
                                 currentLayout.height=windowHeight
                                 layoutParams=currentLayout
                             }
+                            linkCopied=onLinkCopied
                             interactionEnabled=rendered
                             alpha=if(rendered)1f else 0f
                             measuringDocument(!prepared)

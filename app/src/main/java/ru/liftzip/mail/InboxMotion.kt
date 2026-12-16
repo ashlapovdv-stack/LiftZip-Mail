@@ -43,27 +43,38 @@ import androidx.compose.ui.unit.dp
 class InboxScrollConnection(private val controller: InboxChromeController,private val progress: MutableFloatState,private val bottomVisible: MutableState<Boolean>,
     private val forced: ()->Boolean,private val canPull: ()->Boolean,private val refreshing: ()->Boolean,
     private val onHide: ()->Unit,private val onPull: ()->Unit,private val listState: LazyListState?=null,private val fallbackRowHeight: Float=96f): NestedScrollConnection {
+    internal val drag=VerticalDrag()
     override fun onPreScroll(available: Offset,source: NestedScrollSource): Offset {
-        if(source==NestedScrollSource.UserInput)controller.endFling()
+        val userInput=source==NestedScrollSource.UserInput
+        if(userInput)controller.endFling()
+        val used=if(userInput && listState!=null)drag.consume(available.y) { move(it,true) }
+            else move(available.y,userInput)
+        return Offset(0f,used)
+    }
+
+    private fun move(delta: Float,userInput: Boolean): Float {
         val before=controller.fraction
         val force=forced()
-        val userInput=source==NestedScrollSource.UserInput
         val follows=controller.follows(userInput)
-        if(force || follows && available.y>0f && canPull())updateBottom(0f,forceVisible=true)
+        if(force || follows && delta>0f && canPull())updateBottom(0f,forceVisible=true)
         val alignment=if(!force && listState!=null && follows) {
             val offset=listState.firstVisibleItemScrollOffset
             val first=listState.layoutInfo.visibleItemsInfo.firstOrNull{it.index==listState.firstVisibleItemIndex}
-            InboxInteractionRules.revealAlignment(available.y,before,offset)+InboxInteractionRules.hideAlignment(available.y,before,offset,first?.size?:0)
+            InboxInteractionRules.revealAlignment(delta,before,offset)+InboxInteractionRules.hideAlignment(delta,before,offset,first?.size?:0)
         }else 0f
-        // dispatchRawDelta handles only this row fragment; the remaining motion is still
-        // distributed through nested scroll, so neither the row nor the header moves twice.
+        // Align the clipped row before moving the header.
         val aligned=if(alignment!=0f && listState!=null)-listState.dispatchRawDelta(-alignment)else 0f
-        // Count the row fragment here and the rest of the list travel after nested scroll.
         if(aligned!=0f)updateBottom(aligned)
-        val consumed=controller.scroll(available.y-aligned,forced=force,userInput=userInput)
+        val consumed=controller.scroll(delta-aligned,forced=force,userInput=userInput)
         progress.floatValue=controller.fraction
         if(before==1f && controller.fraction<1f)onHide()
-        return Offset(0f,aligned+consumed)
+        val used=aligned+consumed
+        // Direct drags use a single scaled budget for the header and the list.
+        // Leave fling and programmatic motion to LazyColumn and onPostScroll.
+        if(!userInput || listState==null || delta==used)return used
+        val moved=-listState.dispatchRawDelta(used-delta)
+        if(moved!=0f && !force)updateBottom(moved,forceVisible=moved>0f && canPull())
+        return used+moved
     }
     override fun onPostScroll(consumed: Offset,available: Offset,source: NestedScrollSource): Offset {
         val userInput=source==NestedScrollSource.UserInput

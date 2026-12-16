@@ -31,6 +31,7 @@ data class UiState(val loaded: Boolean=false,val accounts: List<MailAccount> = e
 private data class UnreadScope(val enabled: Boolean=false,val accountId: String?=null)
 
 class MailViewModel(app: Application): AndroidViewModel(app) {
+    internal val requestedDraft = MutableStateFlow<android.content.Intent?>(null)
     private val mailApp=app as MailApplication
     private val repo=mailApp.repository
     private val mutable=MutableStateFlow(UiState())
@@ -163,9 +164,17 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
     }
     suspend fun notificationReply(message: MailItem) = repo.reply(message)
     suspend fun notificationMessage(id: String)=repo.cachedMessage(id)
-    suspend fun preserveDraft(draft: ComposeDraft) {
-        if(mutable.value.busy)return
-        try{repo.saveDraft(draft)}catch(e: CancellationException){throw e}catch(e: Exception){notice(friendlyError(e),error=true)}
+    suspend fun preserveDraft(draft: ComposeDraft): Boolean {
+        if (mutable.value.busy) return false
+        return try {
+            repo.saveDraft(draft)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            notice(friendlyError(e), error=true)
+            false
+        }
     }
     fun showUnread(enabled: Boolean,accountId: String?){unreadScope.value=UnreadScope(enabled,accountId)}
     fun openMessage(id: String) {

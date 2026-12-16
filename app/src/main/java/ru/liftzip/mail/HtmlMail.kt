@@ -20,6 +20,7 @@ data class MailHtmlDocument(val html: String,val images: Map<String,MailImageSou
 
 /** HTML remains data. Only the renderer's generated image URLs can request resources. */
 object HtmlMail {
+    internal const val PLAIN_FONT = "15px/1.4 sans-serif"
     const val ORIGIN="https://mail.liftzip.invalid/"
     private val links=Regex("""(?i)\b(?:https?://[^\s<>"']+|mailto:[^\s<>"']+|www\.[^\s<>"']+|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})""")
     private val unsafe="script,iframe,frame,frameset,object,embed,applet,form,input,button,select,textarea,link,base,meta,svg,math,video,audio,source,track,canvas,noscript,template"
@@ -619,6 +620,7 @@ object HtmlMail {
             body{box-sizing:border-box}
             $adaptation
             $imageSizing a{color:#526b45;text-decoration:underline}
+            .mail-plain{font:$PLAIN_FONT}
             .mail-plain,.mail-plain *{white-space:pre-wrap!important}.mail-image-placeholder{display:inline-block;padding:8px 12px;margin:4px 0;border:1px solid #b9c3b4;border-radius:10px;font:13px/1.4 sans-serif}
             .mail-image-link-placeholder{display:inline-block;box-sizing:border-box;width:24px;max-width:100%;height:24px;vertical-align:middle;border:1px solid #b9c3b4;border-radius:6px;text-align:center;font:16px/22px sans-serif;white-space:nowrap!important}
             #mail-history-toggle{display:inline-flex!important;align-items:center!important;gap:5px!important;box-sizing:border-box!important;min-width:52px!important;height:28px!important;margin:12px 0!important;padding:3px 10px!important;border:1px solid #b8b8b8!important;border-radius:999px!important;background:#e6e6e6!important;color:#191919!important;font:14px/22px sans-serif!important;text-decoration:none!important;white-space:nowrap!important;-webkit-tap-highlight-color:transparent}

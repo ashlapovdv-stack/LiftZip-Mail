@@ -78,8 +78,8 @@ object MailRules {
         draft.subject.isBlank() -> "Добавьте тему письма."
         draft.subject.any { it == '\r' || it == '\n' } -> "Тема письма должна быть одной строкой."
         !ComposerHtml.hasContent(draft) && (draft.quote==null || !draft.quoteIncluded) -> "Добавьте текст письма."
-        draft.filesToSend().any { it.size > 20 * 1024 * 1024 } -> "Максимальный размер файла — 20 МБ."
-        draft.filesToSend().sumOf { it.size.coerceAtLeast(0) } > 25 * 1024 * 1024 -> "Суммарный размер вложений — не более 25 МБ."
+        draft.filesToSend().any { it.size > AttachmentRules.FILE_LIMIT } -> "Максимальный размер файла — 20 МБ."
+        draft.filesToSend().sumOf { it.size.coerceAtLeast(0) } > AttachmentRules.TOTAL_LIMIT -> "Суммарный размер вложений — не более 25 МБ."
         else -> null
     }
     fun validateAccount(account: MailAccount, password: String, passwordRequired: Boolean = true): String? = when {

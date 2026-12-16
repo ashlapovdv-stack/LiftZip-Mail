@@ -30,6 +30,11 @@ def seed(db, prefs):
     }
     with db:
         db.execute("INSERT INTO accounts VALUES (?, ?)", (ACCOUNT, json.dumps(account)))
+        draft = dict(HEADER, id="prior-draft", uid=0, validity=0, folder="drafts",
+                     subject="Unfinished", body="Keep this draft", searchOnly=False,
+                     contentCached=True, unread=False, starred=False)
+        db.execute("INSERT INTO messages(id,account_id,folder,data,message_date) VALUES (?,?,?,?,?)",
+                   (draft["id"], ACCOUNT, "drafts", json.dumps(draft), 101))
         db.execute("INSERT INTO archive_accounts VALUES (?, 101)", (ACCOUNT,))
         db.execute("INSERT INTO archive_folders(account_id,path,role,validity,checked,served) "
                    "VALUES (?, 'INBOX', 'INBOX', 23, 101, 101)", (ACCOUNT,))
@@ -63,6 +68,9 @@ def verify(db, prefs):
     assert prefs.findtext("string[@name='mail-style']") == "frost"
     account = json.loads(db.execute("SELECT data FROM accounts WHERE id=?", (ACCOUNT,)).fetchone()[0])
     assert account["enabled"] is False and account["email"] == "ci@example.invalid"
+    draft = json.loads(db.execute("SELECT data FROM messages WHERE id='prior-draft' AND account_id=? "
+                                  "AND folder='drafts'", (ACCOUNT,)).fetchone()[0])
+    assert draft["body"] == "Keep this draft" and draft["subject"] == "Unfinished"
     rows = db.execute("""
         SELECT e.message_id, e.uid, e.unread, e.starred, e.header, t.body, e.bytes
         FROM archive_entries e LEFT JOIN archive_text t ON t.docid=e.docid

@@ -41,6 +41,9 @@ class ArchiveRestartDeviceTest {
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
         withTimeout(20_000) { while (connectivity.activeNetwork != null) delay(100) }
         if (phase == "prepare") {
+            // After pm clear, MailApplication also opens this fresh database. Let the
+            // application finish schema creation before the fixture opens a second helper.
+            app.repository.load()
             val port = LocalImapPeer().use { it.port }
             val account = MailAccount(
                 id = accountId, name = "Reboot fixture", email = "buyer@example.test", provider = Provider.CUSTOM,

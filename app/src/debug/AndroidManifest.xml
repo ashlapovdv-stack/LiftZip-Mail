@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <provider android:authorities="ru.liftzip.mail.test.orders" />
+    </queries>
     <application>
         <activity android:name=".WindowTestActivity" android:exported="false" />
     </application>

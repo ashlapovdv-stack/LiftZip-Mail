@@ -44,15 +44,7 @@ import kotlinx.coroutines.withContext
                 value=try {
                     val opened=load(file)
                     withContext(Dispatchers.IO) {
-                        val uri=Uri.parse(opened.uri)
-                        val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
-                        context.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,bounds)}
-                        if(bounds.outWidth<=0 || bounds.outHeight<=0 || bounds.outWidth.toLong()*bounds.outHeight>100_000_000L)null else {
-                            var sample=1
-                            while(maxOf(bounds.outWidth,bounds.outHeight)/sample>320)sample*=2
-                            val options=BitmapFactory.Options().apply{inSampleSize=sample}
-                            context.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,options)}
-                        }
+                        decodeAttachmentThumbnail(context.contentResolver, Uri.parse(opened.uri))
                     }
                 }catch(e: CancellationException){throw e}catch(_: Exception){null}
             }
@@ -77,5 +69,17 @@ import kotlinx.coroutines.withContext
                 }
             }
         }
+    }
+}
+
+
+internal fun decodeAttachmentThumbnail(resolver: android.content.ContentResolver, uri: Uri): android.graphics.Bitmap? {
+    val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+    resolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,bounds)}
+    return if(bounds.outWidth<=0 || bounds.outHeight<=0 || bounds.outWidth.toLong()*bounds.outHeight>100_000_000L)null else {
+        var sample=1
+        while(maxOf(bounds.outWidth,bounds.outHeight)/sample>320)sample*=2
+        val options=BitmapFactory.Options().apply{inSampleSize=sample}
+        resolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,options)}
     }
 }

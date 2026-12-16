@@ -17,7 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-  LIFTZIP_BASELINE_RUN: '48709439100'
+  LIFTZIP_BASELINE_RUN: '49702481461'
 
 jobs:
   build:
@@ -151,11 +151,45 @@ jobs:
             adb shell am force-stop --user 0 com.android.launcher3
             adb shell run-as ru.liftzip.mail mkdir -p files
             adb shell run-as ru.liftzip.mail touch files/upgrade-probe
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderLinkDeviceTest,ru.liftzip.mail.ReaderCopyNoticeDeviceTest' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > reader-links-before.txt
+            adb shell am instrument -w -e class 'ru.liftzip.mail.InboxSelectionDeviceTest#frostSelectionKeepsInboxActionsInOneRow' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > selection-before.txt
             adb shell am force-stop ru.liftzip.mail
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb shell run-as ru.liftzip.mail ls files/upgrade-probe > upgrade-check.txt
             adb shell dumpsys package ru.liftzip.mail | sed 's/^[[:space:]]*//' | grep -Fx "versionName=$(python3 -c 'import json; print(json.load(open("app/build/outputs/apk/debug/output-metadata.json"))["elements"][0]["versionName"])')" >> upgrade-check.txt
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am force-stop ru.liftzip.mail
+            adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderLinkDeviceTest,ru.liftzip.mail.ReaderCopyNoticeDeviceTest' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > reader-links-check.txt
+            cat reader-links-check.txt
+            grep -Fx 'OK (3 tests)' reader-links-check.txt
+            adb exec-out run-as ru.liftzip.mail cat files/reader-copy-notice.png > reader-copy-notice.png
+            test -s reader-copy-notice.png
+            adb shell am instrument -w -e class 'ru.liftzip.mail.InboxSelectionDeviceTest,ru.liftzip.mail.MailNavigationDeviceTest,ru.liftzip.mail.AppearanceDeviceTest#selectionActionsStayVisibleAboveAHiddenInbox,ru.liftzip.mail.AppearanceDeviceTest#cozyCardsKeepSelectionAndComposeActions' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > selection-check.txt
+            cat selection-check.txt
+            adb exec-out cat /data/local/tmp/liftzip-ui-checks/selection-frost-active.png > selection-frost-active.png
+            adb exec-out cat /data/local/tmp/liftzip-ui-checks/selection-frost-before.png > selection-frost-before.png
+            grep -Fx 'OK (13 tests)' selection-check.txt
+            test -s selection-frost-active.png
+            test -s selection-frost-before.png
+            adb shell am instrument -w -e class ru.liftzip.mail.OrderShareDeviceTest ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > orders-share-check.txt
+            cat orders-share-check.txt
+            adb exec-out run-as ru.liftzip.mail cat files/compose-shared-photo.png > compose-shared-photo.png
+            grep -Fx 'OK (2 tests)' orders-share-check.txt
+            test -s compose-shared-photo.png
+            adb shell am instrument -w -e class 'ru.liftzip.mail.ComposeActionsDeviceTest,ru.liftzip.mail.ReaderDeviceTest#plainOrderKeepsSeparateLinesAndTheFinalComment' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > compose-actions-check.txt
+            cat compose-actions-check.txt
+            adb exec-out run-as ru.liftzip.mail cat files/contact-picker.png > contact-picker.png
+            adb exec-out run-as ru.liftzip.mail cat files/contact-edit.png > contact-edit.png
+            adb exec-out run-as ru.liftzip.mail cat files/contact-new.png > contact-new.png
+            adb exec-out cat /data/local/tmp/liftzip-ui-checks/plain-order.png > plain-order.png
+            grep -Fx 'OK (4 tests)' compose-actions-check.txt
+            test -s contact-picker.png
+            test -s contact-edit.png
+            test -s contact-new.png
+            adb shell am instrument -w -e class 'ru.liftzip.mail.VerticalDragDeviceTest,ru.liftzip.mail.ReaderZoomDeviceTest#verticalDragAdaptsToFingerSpeedBeforeRelease' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > vertical-drag-check.txt
+            cat vertical-drag-check.txt
+            grep -Fx 'OK (3 tests)' vertical-drag-check.txt
             adb shell am instrument -w -e class 'ru.liftzip.mail.ServerMailboxSearchDeviceTest,ru.liftzip.mail.MailScreensDeviceTest#inboxSearchShowsSentAndServerOnlyResultsAndClearingRestoresInbox' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mailbox-search-check.txt
             cat mailbox-search-check.txt
             grep -Fx 'OK (2 tests)' mailbox-search-check.txt
@@ -177,6 +211,21 @@ jobs:
           name: device-test-reports
           path: |
             upgrade-check.txt
+            reader-links-before.txt
+            reader-links-check.txt
+            reader-copy-notice.png
+            selection-before.txt
+            selection-check.txt
+            selection-frost-active.png
+            selection-frost-before.png
+            orders-share-check.txt
+            compose-shared-photo.png
+            compose-actions-check.txt
+            contact-picker.png
+            contact-edit.png
+            contact-new.png
+            plain-order.png
+            vertical-drag-check.txt
             mailbox-search-check.txt
             sent-quote-check.txt
             background-journal-check.txt
