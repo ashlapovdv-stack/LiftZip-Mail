@@ -460,15 +460,22 @@ class ReaderZoomDeviceTest {
             longPage
         }
         rule.runOnUiThread { view.scrollContent(Int.MAX_VALUE) }
-        val original=history.settledVisibleScreenTop(view)
+        history.assertExpanded(false)
+        var button = history.settledPaintedBounds(view)
+        val original = button.top.toFloat()
         val density=view.resources.displayMetrics.density
         repeat(10) {cycle->
             val focus=center()
             continuousOutAndBack(focus,48f*density,150f*density,steps=10)
             rule.waitForIdle()
-            assertEquals("History drifted after real pinch cycle $cycle",original,history.settledVisibleScreenTop(view),8f*density)
+            button = history.settledPaintedBounds(view)
+            assertEquals("History drifted after real pinch cycle $cycle",original,button.top.toFloat(),8f*density)
             rule.runOnIdle{assertSame(view,webView())}
         }
+        // Verify that the measured shape is the live control at this exact position.
+        rule.onRoot().performTouchInput { click(Offset(button.exactCenterX(), button.exactCenterY())) }
+        history.assertExpanded(true)
+        rule.runOnIdle { assertSame(view, webView()) }
     }
     @Test fun shrinkingOriginalHtmlThenResetKeepsPaintedLetterVisible() {
         val wide=message.copy(id="painted-original-reset",subject="Видимое содержимое после сброса",
