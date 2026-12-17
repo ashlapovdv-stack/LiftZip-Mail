@@ -992,18 +992,26 @@ class ReaderDeviceTest {
         }
         val view = loaded()
         val history = NativeHistoryControl(rule, "Предыдущие сообщения: 1")
+        // A short WebView can still scroll a few pixels when Chromium rounds the
+        // canvas to CSS pixels. Capture the true origin before testing that scroll.
+        val initialHeader = headerAtOpen(view)
         rule.runOnIdle { requireNotNull(view.scrollPage).invoke(view.height.toFloat()) }
         rule.onNodeWithContentDescription("Вернуться к началу письма").assertDoesNotExist()
         changeHistory(view, history, true, ::tapPaintedHistoryCapsule)
-        checkReturnToTop(view, "plain")
+        checkReturnToTop(view, "plain", initialHeader)
         history.assertExpanded(true)
     }
 
-    private fun checkReturnToTop(view: MailHtmlWebView, format: String) {
+    private fun headerAtOpen(view: MailHtmlWebView): androidx.compose.ui.geometry.Rect {
+        rule.runOnIdle { assertEquals(0, view.scrollY) }
+        return rule.onNodeWithTag("reader-message-header").fetchSemanticsNode().boundsInRoot
+    }
+
+    private fun checkReturnToTop(view: MailHtmlWebView, format: String,
+        initialHeader: androidx.compose.ui.geometry.Rect = headerAtOpen(view)) {
         val up = rule.onNodeWithContentDescription("Вернуться к началу письма")
         val footer = rule.onNodeWithTag("reader-actions")
         val header = rule.onNodeWithTag("reader-message-header")
-        val initialHeader = header.fetchSemanticsNode().boundsInRoot
         val actions = footer.fetchSemanticsNode().boundsInRoot
         up.assertDoesNotExist()
         val generation = rule.runOnIdle {

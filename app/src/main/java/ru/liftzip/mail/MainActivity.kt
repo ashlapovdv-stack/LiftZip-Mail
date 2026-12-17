@@ -995,9 +995,15 @@ private fun folderIcon(folder: MailFolder)=when(folder){MailFolder.INBOX->Icons.
 }
 internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis()-time<24*3600000L)"HH:mm" else "d MMM",Locale("ru")).format(Date(time))
 
-@Composable private fun ReturnToTopButton(visible: Boolean, label: String, onClick: () -> Unit) {
+@Composable private fun ReturnToTopButton(
+    visible: Boolean, label: String,
+    containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    onClick: () -> Unit
+) {
     AnimatedVisibility(visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
         SmallFloatingActionButton(onClick = onClick, shape = CircleShape,
+            containerColor = containerColor, contentColor = contentColor,
             modifier = Modifier.size(48.dp).semantics { contentDescription = label }) {
             Icon(Icons.Outlined.ArrowUpward, null)
         }
@@ -1246,9 +1252,10 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
                 val atEnd by remember(outer, gap) { derivedStateOf {
                     outer.canScrollBackward && outer.maxValue - outer.value <= gap
                 } }
-                Box(Modifier.fillMaxWidth().height(64.dp).padding(end = 16.dp, top = 12.dp, bottom = 4.dp),
+                Box(Modifier.fillMaxWidth().padding(end = 16.dp, top = 12.dp, bottom = 4.dp).height(48.dp),
                     contentAlignment = Alignment.CenterEnd) {
-                    ReturnToTopButton(atEnd && !zoomControls && !pinchActive, "Вернуться к началу письма") {
+                    ReturnToTopButton(atEnd && !zoomControls && !pinchActive, "Вернуться к началу письма",
+                        containerColor = Color(0xFFECF4FF), contentColor = accent) {
                         readerScope.launch { scroll.returnToTop() }
                     }
                 }
