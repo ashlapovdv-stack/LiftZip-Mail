@@ -232,7 +232,11 @@ internal class NativeHistoryControl(
                 if(view!=null && view.interactionEnabled) {
                     val field=MailHtmlWebView::class.java.getDeclaredField("document").apply{isAccessible=true}
                     val document=field.get(view) as? MailHtmlDocument
-                    result=document?.let{Jsoup.parse(it.html).selectFirst("a[aria-expanded]")?.attr("aria-expanded")==expanded.toString()}==true
+                    // Signatures can also have aria-expanded. Check this exact
+                    // history button, including its localized accessible name.
+                    val button=document?.let{Jsoup.parse(it.html).selectFirst("a#mail-history-toggle[role=button]")}
+                    result=button!=null && button.attr("aria-label")==label &&
+                        button.attr("aria-expanded")==expanded.toString()
                 }
             }
             result

@@ -82,6 +82,15 @@ class ReaderDeviceTest {
         val target = rule.paintedHistoryCapsule()
         rule.onRoot().performTouchInput { click(target) }
     }
+    // Short letters fit in one viewport. Tap the actual button at its current
+    // scale without selecting or scrolling its text through find-in-page.
+    private fun tapVisibleHistory(view: MailHtmlWebView, control: NativeHistoryControl, expand: Boolean) {
+        control.assertExpanded(!expand)
+        changeHistory(view,control,expand) {
+            val bounds=control.settledPaintedBounds(view)
+            rule.onRoot().performTouchInput { click(Offset(bounds.exactCenterX(),bounds.exactCenterY())) }
+        }
+    }
     private fun changeHistory(
         view: MailHtmlWebView,
         toggle: NativeHistoryControl,
@@ -551,28 +560,31 @@ class ReaderDeviceTest {
         val initial=loaded()
         var generation=0L
         rule.runOnIdle{generation=initial.documentGeneration()}
-        NativeHistoryControl(rule,"Предыдущие сообщения: 1").performScrollTo().assertIsDisplayed()
+        val control=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
+        control.assertExpanded(false)
+        val plain=control.settledPaintedBounds(initial)
         rule.onAllNodesWithText("Показать переписку (1)").assertCountEquals(0)
         rule.runOnIdle{html=true}
         rule.waitUntil(30_000){
             var ready=false
             rule.runOnUiThread{ready=initial.documentGeneration()>generation && initial.interactionEnabled && initial.progress==100}
-            ready && NativeHistoryControl(rule,"Предыдущие сообщения: 1").exists()
+            ready
         }
-        NativeHistoryControl(rule,"Предыдущие сообщения: 1").performScrollTo().assertIsDisplayed()
+        control.assertExpanded(false)
         rule.onAllNodesWithText("Показать переписку (1)").assertCountEquals(0)
-        val control=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
-        val before=control.fetchSemanticsNode().boundsInRoot
+        val before=control.settledPaintedBounds(initial)
+        assertEquals(plain.width().toFloat(),before.width().toFloat(),3f)
+        assertEquals(plain.height().toFloat(),before.height().toFloat(),3f)
         val capsulePixels=rule.onRoot().captureToImage().toPixelMap()
         val density=initial.resources.displayMetrics.density
-        val fill=capsulePixels[(before.left+5*density).toInt(),before.center.y.toInt()]
+        val fill=capsulePixels[(before.left+5*density).toInt(),before.centerY()]
         assertEquals("Citation capsule must have visible grey fill",230f/255f,fill.red,0.04f)
         assertEquals(fill.red,fill.green,0.01f)
         assertEquals(fill.red,fill.blue,0.01f)
-        changeHistory(initial,control,true)
-        val after=control.fetchSemanticsNode().boundsInRoot
-        assertEquals("Expanding must leave the control before the quote",before.top,after.top,3f)
-        assertEquals(before.height,after.height,3f)
+        tapVisibleHistory(initial,control,true)
+        val after=control.settledPaintedBounds(initial)
+        assertEquals("Expanding must leave the control before the quote",before.top.toFloat(),after.top.toFloat(),3f)
+        assertEquals(before.height().toFloat(),after.height().toFloat(),3f)
         loaded()
         saveDeviceScreenshot(rule,"history-unified-control")
     }
@@ -701,11 +713,11 @@ class ReaderDeviceTest {
         rule.waitUntil(15000){var ready=false;rule.runOnUiThread{ready=view.progress==100};ready}
         assertEquals(1,matches(view,"Цитата текущего ответа"));assertEquals(0,matches(view,"Старое письмо"))
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
-        history.assertIsDisplayed();changeHistory(view,history,true)
+        tapVisibleHistory(view,history,true)
         assertEquals(1,matches(view,"Старое письмо"))
         assertEquals(1,matches(unifiedHistoryView(),"Старое письмо"))
         assertEquals(1,matches(view,"Цитата текущего ответа"))
-        changeHistory(view,history,false)
+        tapVisibleHistory(view,history,false)
         assertEquals(0,matches(view,"Старое письмо"))
         assertEquals(1,matches(view,"Цитата текущего ответа"))
     }
@@ -843,17 +855,15 @@ class ReaderDeviceTest {
         val html="<p>Текущий ответ</p><div class='gmail_attr'>On Wed, 28 Oct 2026, Person &lt;a@example.com&gt; wrote:</div><blockquote class='gmail_quote'><p>Старое письмо</p></blockquote>"
         rule.setContent{MailTheme{reader(message.copy(id="html-history-zoom",body=body,htmlBody=html))}}
         val view=loaded()
-        NativeHistoryControl(rule,"Предыдущие сообщения: 1").assertExists()
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
-        history.performScrollTo().assertIsDisplayed()
-        rule.runOnIdle{view.zoomBy(2f)}
+        history.assertExpanded(false)
+        val button=history.settledPaintedBounds(view)
+        pinchHistoryAt(Offset(button.exactCenterX(),button.exactCenterY()),view.resources.displayMetrics.density)
         rule.waitUntil(10000){!rule.onNodeWithContentDescription("Назад").isDisplayed()}
         rule.onNodeWithContentDescription("Назад").assertIsNotDisplayed()
-        history.performScrollTo().assertIsDisplayed()
-        changeHistory(view,history,true)
+        tapVisibleHistory(view,history,true)
         assertEquals(1,matches(view,"Старое письмо"))
-        history.performScrollTo().assertIsDisplayed()
-        changeHistory(view,history,false)
+        tapVisibleHistory(view,history,false)
         assertEquals(0,matches(view,"Старое письмо"))
     }
     @Test fun longPressCopiesFullSubjectWithoutOpeningIt() {
@@ -946,13 +956,15 @@ class ReaderDeviceTest {
         rule.setContent{MailTheme{reader(message.copy(body=body,htmlBody=""))}}
         val view=loaded()
         rule.waitUntil(15000){var ready=false;rule.runOnUiThread{ready=view.progress==100};ready}
-        val center=NativeHistoryControl(rule,"Предыдущие сообщения: 1").fetchSemanticsNode().boundsInRoot.center
+        val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
+        history.assertExpanded(false)
+        val button=history.settledPaintedBounds(view)
         var before=0f;rule.runOnIdle{before=view.scale}
-        pinchHistoryAt(center,view.resources.displayMetrics.density)
+        pinchHistoryAt(Offset(button.exactCenterX(),button.exactCenterY()),view.resources.displayMetrics.density)
         rule.waitUntil(10000){var enlarged=false;rule.runOnUiThread{enlarged=view.scale>before*1.05f};enlarged}
         rule.onNodeWithContentDescription("Вернуть исходный масштаб").performClick()
-        rule.waitUntil(10000){NativeHistoryControl(rule,"Предыдущие сообщения: 1").exists()}
-        NativeHistoryControl(rule,"Предыдущие сообщения: 1").assertExpanded(false)
+        history.settledPaintedBounds(view)
+        history.assertExpanded(false)
         assertEquals(0,matches(view,"Предыдущий текст"))
     }
     @Test fun aHundredThousandCssPixelLetterFitsAndStillScrollsToTheReplyControls() {
@@ -1177,7 +1189,7 @@ class ReaderDeviceTest {
         rule.setContent{MailTheme{reader(message.copy(id="plain-native-scale",body=body,htmlBody=""))}}
         val view=loaded()
         val control=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
-        changeHistory(view,control,true)
+        tapVisibleHistory(view,control,true)
         assertEquals(1,matches(view,"Старое письмо"))
         // After find-in-page Chromium may drop its virtual nodes, although the
         // button is still on screen. Compare its painted height to the page scale.
