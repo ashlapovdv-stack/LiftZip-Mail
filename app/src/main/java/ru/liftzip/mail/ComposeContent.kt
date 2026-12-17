@@ -48,7 +48,7 @@ object ComposeContent {
         return if(quote==null)author else if(quote.kind=="draft")listOf(author,quote.plain).filter{it.isNotBlank()}.joinToString("\n\n") else listOf(author,quote.attribution(legacy),quote.plain.lineSequence().joinToString("\n"){"> $it"}).filter{it.isNotBlank()}.joinToString("\n\n")
     }
     fun render(d: ComposeDraft): ComposedBody = render(d,legacyReplyLayout=false)
-    internal fun render(d: ComposeDraft,legacyReplyLayout: Boolean, legacy: Boolean = false): ComposedBody {
+    internal fun render(d: ComposeDraft,legacyReplyLayout: Boolean, legacy: Boolean = false, compact: Boolean = !legacy): ComposedBody {
         val quote=d.quote?.takeIf{d.quoteIncluded}
         val plain=plain(d, legacy)
         val doc=Jsoup.parseBodyFragment("")
@@ -56,15 +56,23 @@ object ComposeContent {
         doc.body().appendElement("div").attr("data-liftzip-author","1").html(d.bodyHtml?.let(ComposerHtml::clean)?:escaped(d.body).replace("\n","<br>"))
         val inlineIds=linkedMapOf<String,String>()
         if(quote!=null) {
-            val block=if(quote.kind=="draft")doc.body().appendElement("div") else {
+            // Only project the history. Leave the author's own HTML and editor snapshot intact.
+            val history=Element("div")
+            val block=if(quote.kind=="draft")history.appendElement("div") else {
                 val contained=quote.kind=="reply" && !legacyReplyLayout
                 val header=Element("div").attr("class","gmail_attr").html(escaped(quote.attribution(legacy)).replace("\n","<br>"))
-                if(!contained)doc.body().appendChild(header)
+                if(!contained)history.appendChild(header)
                 val line = if (quote.kind == "reply" && !legacy) "#0077ff" else "#a58ac7"
-                doc.body().appendElement("blockquote").attr("class","gmail_quote").attr("type","cite").attr("style","border-left:2px solid $line;margin:8px 0 8px 8px;padding-left:10px")
+                history.appendElement("blockquote").attr("class","gmail_quote").attr("type","cite").attr("style","border-left:2px solid $line;margin:8px 0 8px 8px;padding-left:10px")
                     .also{if(contained)it.appendChild(header)}
             }
-            block.append(if(quote.html.isNotBlank())safeQuoteHtml(quote.html)else escaped(quote.plain).replace("\n","<br>"))
+            block.append(when {
+                quote.html.isNotBlank() -> safeQuoteHtml(quote.html)
+                compact && quote.kind!="draft" -> CompactQuotes.fromText(quote.plain)
+                else -> escaped(quote.plain).replace("\n","<br>")
+            })
+            if (compact && quote.kind!="draft") CompactQuotes.apply(history)
+            history.childNodes().toList().forEach { doc.body().appendChild(it) }
         }
         doc.body().select("img[src]").forEach { image->
             val src=image.attr("src")

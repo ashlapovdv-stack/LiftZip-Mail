@@ -71,4 +71,35 @@ class DeepQuoteTest {
             assertEquals(chain,draft.quote!!.html)
         }
     }
+
+    @Test fun providerWrappersDoNotMultiplyIndentAndTableBordersAreUnchanged() {
+        val style = "border-left:3px solid red;padding:6px"
+        val table = "<table><tr><td style='$style'>Детали</td></tr></table>"
+        val root = page("<div class='gmail_quote'><div class='gmail_attr'>$title</div>" +
+            "<blockquote><div style='padding-left:12px;border-left:1px solid grey'>" +
+            "<blockquote>$table</blockquote></div></blockquote></div>")
+        assertEquals(style,root.selectFirst("td")!!.attr("style"))
+        val inner = root.select("blockquote").last()!!
+        assertTrue(inner.attr("style").substringAfterLast("border-left:").startsWith("0"))
+        assertTrue(root.selectFirst("blockquote")!!.attr("style").contains("#0077ff"))
+        assertEquals(2, root.select("[style]").count { it.attr("style").contains("#0077ff") })
+    }
+
+    @Test fun quotesWithTheSameWordsAreNotSignaturesAndDifferentTargetsDoNotFold() {
+        val text = "<p>Получено</p><p>Тел. +7 000 111-22-33</p>"
+        val different = signature.replace("mailto:info", "mailto:offers")
+        val root = page(text + signature + "<blockquote>$text$different</blockquote>")
+        assertTrue(root.select("a").none { it.text()=="Показать подпись" })
+        assertEquals(2, root.select("p").count {it.text()=="Получено"})
+        assertEquals(2, root.select("a[href^=mailto]").size)
+    }
+
+    @Test fun blockAndLineBreakSignaturesIncludeTheCompleteLinkOnExpansion() {
+        val sig = "<div>--<br>Снабжение<br><a href='https://example.org'>Каталог</a><br>Тел. +7 000 111-22-33</div>"
+        val source = "$sig<blockquote>Сообщение$sig<blockquote>Старое сообщение</blockquote></blockquote>"
+        val collapsed = page(source)
+        assertEquals(1, collapsed.select("a").count {it.text()=="Показать подпись"})
+        assertTrue(HtmlMail.visibleText(collapsed.html()).contains("Старое сообщение"))
+        assertEquals(1, collapsed.select("a").count { it.text()=="Каталог" })
+    }
 }

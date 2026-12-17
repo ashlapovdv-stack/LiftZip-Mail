@@ -79,6 +79,6 @@ internal fun ComposeQuote(
                     }.onFailure { Toast.makeText(context, "Не удалось открыть ссылку", Toast.LENGTH_SHORT).show() }
                 }
             },
-            scroll = scroll, onLinkCopied = onLinkCopied)
+            scroll = scroll, onLinkCopied = onLinkCopied, outerQuote = true)
     }
 }

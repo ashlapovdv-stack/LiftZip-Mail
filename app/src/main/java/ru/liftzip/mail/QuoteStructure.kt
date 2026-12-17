@@ -27,7 +27,7 @@ internal object QuoteStructure {
         element.attr("type").equals("cite",true) || element.attr("style").split(';').any{declaration->
             val parts=declaration.split(':',limit=2)
             parts.size==2 && parts[0].trim().lowercase() in setOf("border-left","border-inline-start") &&
-                parts[1].trim().isNotEmpty() && !parts[1].trim().equals("none",true)
+                parts[1].substringBefore('!').trim().lowercase() !in setOf("", "none", "0", "0px", "0pt")
         }
     fun boundary(element: Element)=providerBoundary(element) || genericBoundary(element)
 

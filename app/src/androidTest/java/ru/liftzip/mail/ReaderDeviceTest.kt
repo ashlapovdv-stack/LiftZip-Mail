@@ -111,6 +111,67 @@ class ReaderDeviceTest {
         }
         rule.runOnIdle{android.util.Log.i("MailHistoryTest","expanded=$expanded generation=${view.documentGeneration()} url=${view.url} height=${view.contentHeight}")}
     }
+    @Test fun deepHistoryKeepsWidthInReceivedMail() = deepHistory("inbox")
+    @Test fun deepHistoryKeepsWidthInSentMail() = deepHistory("sent")
+    @Test fun deepHistoryKeepsWidthInEditor() = deepHistory("editor")
+
+    private fun deepHistory(mode: String) {
+        val signature = "<div>-- </div><div>Служба доставки</div><div>Тел. +7 000 111-22-33</div>" +
+            "<div><a href='mailto:info@example.org'>info@example.org</a></div>"
+        val header = "среда, 4 ноября 2026 г. в 12:03 +03:00 от Автор &lt;author@example.org&gt;:"
+        val oldest = "<p>Код для получения указан в накладной.</p>" +
+            "<a href='https://example.org/items?ref=123'>Документы к заказу</a>$signature"
+        val chain = (1..14).fold(oldest) { body, i ->
+            "<blockquote style='margin:0 0 0 10px;padding-left:10px;border-left:1px solid grey'>" +
+                "<div class='gmail_attr'>$header</div>Сообщение №$i. Доставка со склада.$body</blockquote>"
+        }
+        // A sender may have flattened the text alternative. The rich body must still
+        // be readable even when its history boundary cannot be safely separated.
+        val item = message.copy(id="deep-$mode", subject="Доставка", sender="Отдел снабжения",
+            body="Груз готов.", htmlBody="<div>Груз готов.</div>$signature$chain", localFolder=mode)
+        val account = MailAccount("a","Рабочая","me@example.org",provider=Provider.REG,
+            imapHost="imap.example.org",smtpHost="smtp.example.org")
+        val draft = ComposeDraft(accountId="a", to=item.senderEmail, subject="Re: Доставка",
+            quote=ComposeContent.quote(item, "reply"), body="Спасибо")
+        rule.setContent { MailTheme {
+            if (mode == "editor") ComposeScreen(draft,UiState(accounts=listOf(account)),{},{},{},{},{},{},{})
+            else reader(item)
+        } }
+        val view = loaded()
+        assertEquals(1, matches(view, "Служба доставки"))
+        assertEquals(1, matches(view, "Показать подпись"))
+        assertEquals(1, matches(view, "Документы к заказу"))
+        rule.runOnIdle {
+            checkNotNull(view.scrollPage).invoke(view.contentHeight * view.scale + view.height)
+            assertFalse(view.settings.javaScriptEnabled)
+            assertFalse(view.canScrollHorizontally(1))
+        }
+        val button = NativeHistoryControl(rule, "Показать подпись")
+        button.assertIsDisplayed()
+        val left = button.fetchSemanticsNode().boundsInRoot.left
+        assertTrue("Quote starts at $left px on a ${view.width} px screen", left < view.width / 4f)
+        saveDeviceScreenshot(rule, "deep-$mode")
+        fun toggle(control: NativeHistoryControl, count: Int) {
+            var revision = 0L
+            rule.runOnIdle { revision = view.documentGeneration() }
+            control.performClick()
+            rule.waitUntil(20_000) {
+                var ready = false
+                rule.runOnUiThread { ready = view.documentGeneration() > revision && view.interactionEnabled && view.progress == 100 }
+                ready
+            }
+            assertEquals(count, matches(view, "Служба доставки"))
+            assertSame(view, unifiedHistoryView())
+        }
+        toggle(button, 2)
+        rule.runOnIdle { checkNotNull(view.scrollPage).invoke(view.contentHeight * view.scale + view.height) }
+        val hide = NativeHistoryControl(rule, "Скрыть подпись")
+        hide.assertIsDisplayed()
+        if (mode == "inbox") saveDeviceScreenshot(rule, "deep-open")
+        toggle(hide, 1)
+        assertEquals(1, matches(view, "Документы к заказу"))
+    }
+
     @Test fun replyEditorOpensNestedHtmlInPlace() = checkReplyQuote(true)
     @Test fun replyEditorOpensNestedPlainInPlace() = checkReplyQuote(false)
 

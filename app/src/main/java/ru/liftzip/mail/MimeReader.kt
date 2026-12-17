@@ -101,10 +101,16 @@ class MimeReader(private val checkCancelled: ()->Unit={},private val archiveText
         // Validate both alternatives against the same generation. Old server drafts
         // used English attribution, and some put it before the outer blockquote.
         val reply = draft.quoteIncluded && draft.quote?.kind == "reply"
-        fun bodyMatches(legacy: Boolean) = plainMatches(legacy) &&
-            (visibleHtml(ComposeContent.render(draft, legacyReplyLayout = false, legacy = legacy).html) == actualHtml ||
-                (reply && visibleHtml(ComposeContent.render(draft, legacyReplyLayout = true, legacy = legacy).html) == actualHtml))
-        return if (recipientsMatch && subjectMatches && (bodyMatches(false) || (reply && bodyMatches(true)))) decoded
+        fun bodyMatches(legacy: Boolean, compact: Boolean): Boolean {
+            if (!plainMatches(legacy)) return false
+            fun matchesLayout(separate: Boolean) = visibleHtml(ComposeContent.render(draft,
+                legacyReplyLayout = separate, legacy = legacy, compact = compact).html) == actualHtml
+            return matchesLayout(false) || (reply && matchesLayout(true))
+        }
+        // 0.5.84 already used a Russian caption, but retained the original indentation.
+        val oldProjection = draft.quoteIncluded && draft.quote?.kind in setOf("reply","forward")
+        return if (recipientsMatch && subjectMatches && (bodyMatches(false,true) ||
+                (oldProjection && bodyMatches(false,false)) || (reply && bodyMatches(true,false)))) decoded
             else decoded.copy(composer=null)
     }
 

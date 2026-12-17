@@ -540,7 +540,7 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
 // resize between MOVE events and produces the observed 2104 -> 2517 -> 2104 content jumps.
 internal fun readerBodyHeight(normal: Int): Int=normal
 
-@Composable fun MailHtmlBody(message: MailItem,plain: String,history: HtmlMail.HistoryAnalysis,onInline: suspend (Attachment)->OpenedAttachment,onLink: (String)->Unit,scroll: ReaderScroll?=null,zoomed: Boolean=false,header: @Composable ()->Unit={},onZoomChanged: (Float)->Unit={},onPinchChanged: (Boolean)->Unit={},rendererFailed: MutableState<Boolean> = remember(message.id,message.contentVersion){mutableStateOf(false)},originalScale: Boolean=false,onContentReady: (() -> Unit)?=null,parentScroll: ReaderScroll?=null,afterContent: @Composable ()->Unit={},externalImageState: MutableState<Boolean>?=null,onImageAvailability: (Boolean)->Unit={},showImageControl: Boolean=true,onLinkCopied: (() -> Unit)?=null) {
+@Composable fun MailHtmlBody(message: MailItem,plain: String,history: HtmlMail.HistoryAnalysis,onInline: suspend (Attachment)->OpenedAttachment,onLink: (String)->Unit,scroll: ReaderScroll?=null,zoomed: Boolean=false,header: @Composable ()->Unit={},onZoomChanged: (Float)->Unit={},onPinchChanged: (Boolean)->Unit={},rendererFailed: MutableState<Boolean> = remember(message.id,message.contentVersion){mutableStateOf(false)},originalScale: Boolean=false,onContentReady: (() -> Unit)?=null,parentScroll: ReaderScroll?=null,afterContent: @Composable ()->Unit={},externalImageState: MutableState<Boolean>?=null,onImageAvailability: (Boolean)->Unit={},showImageControl: Boolean=true,onLinkCopied: (() -> Unit)?=null,outerQuote: Boolean=false) {
     val context=LocalContext.current;val density=LocalDensity.current
     var localExternal by rememberSaveable(message.id){mutableStateOf(false)}
     val external=externalImageState?.value?:localExternal
@@ -550,8 +550,9 @@ internal fun readerBodyHeight(normal: Int): Int=normal
     // Rich mail retains a light default canvas; sender-defined dark tables keep their own colors.
     val foreground=if(message.htmlBody.isNotBlank())"#20241f"else "#%06x".format(MaterialTheme.colorScheme.onSurface.toArgb() and 0xffffff)
     val background=if(message.htmlBody.isNotBlank() && MaterialTheme.colorScheme.surface.luminance()<0.4f)"#f8f9f6"else "#%06x".format(MaterialTheme.colorScheme.surface.toArgb() and 0xffffff)
-    val documentKey=remember(message.id,message.htmlBody,message.attachments,message.contentVersion,message.accountId,message.validity,plain,history,external,foreground,background,originalScale){
-        ReaderDocumentCache.Key("${message.accountId}:${message.id}:${message.validity}",message.htmlBody,plain,message.attachments,history,external,foreground,background,originalScale)
+    var opened by rememberSaveable(message.accountId,message.id,message.validity) { mutableStateOf(intArrayOf()) }
+    val documentKey=remember(message.id,message.htmlBody,message.attachments,message.contentVersion,message.accountId,message.validity,plain,history,external,foreground,background,originalScale,outerQuote,opened){
+        ReaderDocumentCache.Key("${message.accountId}:${message.id}:${message.validity}",message.htmlBody,plain,message.attachments,history,external,foreground,background,originalScale,outerQuote,opened.toSet())
     }
     val cachedDocument=remember(documentKey){ReaderDocuments.html.peek(documentKey)}
     // Keep the current native host while the next document is prepared. A null
@@ -566,7 +567,18 @@ internal fun readerBodyHeight(normal: Int): Int=normal
     val latestAvailability by rememberUpdatedState(onImageAvailability)
     LaunchedEffect(document?.externalImages){latestAvailability(document?.externalImages==true)}
     val latestInline by rememberUpdatedState(onInline)
-    val latestLink by rememberUpdatedState(onLink)
+    val routeLink: (String) -> Unit = { url ->
+        if (url.startsWith(CompactQuotes.SIGNATURE_URL)) {
+            val index = url.removePrefix(CompactQuotes.SIGNATURE_URL).toIntOrNull()
+            if (index != null && index in 0 until (document?.signatureCount ?: 0)) {
+                val change = {
+                    opened = if (index in opened) opened.filterNot { it == index }.toIntArray() else opened + index
+                }
+                web?.retainFrameForHistoryChange(change) ?: change()
+            }
+        } else onLink(url)
+    }
+    val latestLink by rememberUpdatedState(routeLink)
     val latestZoom by rememberUpdatedState(onZoomChanged)
     val latestPinch by rememberUpdatedState(onPinchChanged)
     val loader=remember(message.id,message.contentVersion){MailImageLoader(context.applicationContext,message.accountId){latestInline(it)}}

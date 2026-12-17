@@ -162,7 +162,9 @@ class OutgoingMimeTest {
         val conversation=ConversationText.parse(decoded.text)
         assertTrue(HtmlMail.analyzeHistory(decoded.html,conversation).separateHistory)
         // Identical words at a different quotation depth are not corroboration.
-        val wrongDepth=decoded.html.replace("<blockquote>Самое старое письмо</blockquote>","<div>Самое старое письмо</div>")
+        val page=org.jsoup.Jsoup.parse(decoded.html)
+        page.select("blockquote blockquote").single().tagName("div").removeAttr("style")
+        val wrongDepth=page.outerHtml()
         assertFalse(HtmlMail.analyzeHistory(wrongDepth,conversation).separateHistory)
         assertFalse(HtmlMail.analyzeHistory(decoded.html.replace("Самое старое письмо","Другой текст"),conversation).separateHistory)
     }
