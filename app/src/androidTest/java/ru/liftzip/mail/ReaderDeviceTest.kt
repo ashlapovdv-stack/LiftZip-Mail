@@ -930,22 +930,25 @@ class ReaderDeviceTest {
         rule.waitUntil(10000){drawer.currentValue==DrawerValue.Closed}
         rule.runOnIdle{assertSame(view,webView())}
     }
+    private fun pinchHistoryAt(focus: Offset, gestureDensity: Float) {
+        rule.onRoot().performTouchInput {
+            down(0,focus-Offset(0f,70f*gestureDensity));down(1,focus+Offset(0f,70f*gestureDensity))
+            repeat(10) { step->
+                val distance=(70f+(step+1)*9f)*gestureDensity
+                moveTo(0,focus-Offset(0f,distance));moveTo(1,focus+Offset(0f,distance));move()
+            }
+            up(1);up(0)
+        }
+    }
+
     @Test fun pinchOnHistoryDoesNotOpenIt() {
         val body="Текущий текст\n\nOn Wed, 28 Oct 2026, Person <a@example.com> wrote:\n> Предыдущий текст"
         rule.setContent{MailTheme{reader(message.copy(body=body,htmlBody=""))}}
         val view=loaded()
         rule.waitUntil(15000){var ready=false;rule.runOnUiThread{ready=view.progress==100};ready}
         val center=NativeHistoryControl(rule,"Предыдущие сообщения: 1").fetchSemanticsNode().boundsInRoot.center
-        val gestureDensity=view.resources.displayMetrics.density
         var before=0f;rule.runOnIdle{before=view.scale}
-        rule.onRoot().performTouchInput {
-            down(0,center-Offset(0f,70f*gestureDensity));down(1,center+Offset(0f,70f*gestureDensity))
-            repeat(10) { step->
-                val distance=(70f+(step+1)*9f)*gestureDensity
-                moveTo(0,center-Offset(0f,distance));moveTo(1,center+Offset(0f,distance));move()
-            }
-            up(1);up(0)
-        }
+        pinchHistoryAt(center,view.resources.displayMetrics.density)
         rule.waitUntil(10000){var enlarged=false;rule.runOnUiThread{enlarged=view.scale>before*1.05f};enlarged}
         rule.onNodeWithContentDescription("Вернуть исходный масштаб").performClick()
         rule.waitUntil(10000){NativeHistoryControl(rule,"Предыдущие сообщения: 1").exists()}
@@ -1176,13 +1179,24 @@ class ReaderDeviceTest {
         val control=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
         changeHistory(view,control,true)
         assertEquals(1,matches(view,"Старое письмо"))
-        control.performScrollTo()
-        val before=control.fetchSemanticsNode().boundsInRoot.height
+        // After find-in-page Chromium may drop its virtual nodes, although the
+        // button is still on screen. Compare its painted height to the page scale.
+        val before=control.settledPaintedBounds(view)
         var generation=0L
-        rule.runOnIdle{generation=view.documentGeneration();view.zoomBy(1.5f)}
-        rule.waitUntil(10_000){control.fetchSemanticsNode().boundsInRoot.height>before*1.3f}
+        var scale=0f
+        rule.runOnIdle{generation=view.documentGeneration();scale=view.scale}
+        pinchHistoryAt(Offset(before.exactCenterX(),before.exactCenterY()),view.resources.displayMetrics.density)
+        rule.waitUntil(10_000) {
+            var enlarged=false
+            rule.runOnUiThread{enlarged=view.scale>scale*1.3f}
+            enlarged
+        }
+        val after=control.settledPaintedBounds(view)
+        assertTrue("History did not grow: $before -> $after",after.height()>before.height()*1.3f)
+        control.assertExpanded(true)
         rule.runOnIdle {
             assertSame(view,webView())
+            assertEquals("Button and text should zoom together",view.scale/scale,after.height().toFloat()/before.height(),0.15f)
             assertEquals("Pinch must not reload HTML",generation,view.documentGeneration())
             assertFalse(view.settings.javaScriptEnabled)
             assertTrue(view.settings.blockNetworkLoads)
