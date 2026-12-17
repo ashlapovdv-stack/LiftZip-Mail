@@ -50,10 +50,10 @@ internal val PreparedReaderContent.displayText: String
 
 internal fun PreparedReaderContent.displayPage(expanded: Boolean): PreparedReaderContent {
     if (conversation.messages.isEmpty()) return this
-    val current = if (message.htmlBody.isNotBlank()) history.currentHtml else HtmlMail.plain(conversation.current)
+    val current = if (message.htmlBody.isNotBlank()) history.currentHtml else CompactQuotes.fromText(conversation.current)
     val quoted = QuoteDisplay.nested(history.quotedHtml, conversation.messages).ifBlank {
         "<blockquote style='margin:0;padding-left:12px;border-left:2px solid #0077ff'>" +
-            HtmlMail.plain(conversation.quotedBody.orEmpty()) + "</blockquote>"
+            CompactQuotes.fromText(conversation.quotedBody.orEmpty()) + "</blockquote>"
     }
     val html = UnifiedReaderDocument.assemble(current, quoted, expanded, history.messageCount(conversation))
     return copy(message = message.copy(htmlBody = html), history = HtmlMail.noHistory(html))

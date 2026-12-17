@@ -89,11 +89,13 @@ class ReplyDeliveryTest {
         val oldTitle = "On $oldDate, Коллега <sender@example.org> wrote:"
         val title = draft.quote!!.attribution()
         val plain = (parts.getBodyPart(0).content as String).replace(title, oldTitle)
-        val html = (parts.getBodyPart(1).content as String)
+        // Construct the earlier layout as it was sent, without 0.5.85 quote styles.
+        val oldRussian = ComposeContent.render(draft,legacyReplyLayout=false,compact=false).html
+        val html = oldRussian
             .replace(ComposeContent.escaped(title), ComposeContent.escaped(oldTitle))
             .replace("#0077ff", "#a58ac7")
-        fun read(content: String): DecodedMail {
-            parts.getBodyPart(0).setContent(plain, "text/plain; charset=UTF-8")
+        fun read(content: String, text: String = plain): DecodedMail {
+            parts.getBodyPart(0).setContent(text, "text/plain; charset=UTF-8")
             parts.getBodyPart(1).setContent(content, "text/html; charset=UTF-8")
             mixed.getBodyPart(0).setContent(parts)
             message.setContent(mixed)
@@ -101,6 +103,8 @@ class ReplyDeliveryTest {
             val bytes = ByteArrayOutputStream().also { message.writeTo(it) }.toByteArray()
             return MimeReader().read(MimeMessage(session, bytes.inputStream()))
         }
+        val russianDraft = read(oldRussian, plain.replace(oldTitle, title))
+        assertEquals(draft.quote, russianDraft.composer?.quote)
         val restored = read(html)
         assertEquals(draft.body, restored.composer?.text)
         assertEquals(draft.quote, restored.composer?.quote)

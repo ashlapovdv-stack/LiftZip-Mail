@@ -3,14 +3,16 @@ package ru.liftzip.mail
 /** Process-only LRU: no WebViews, Activities, credentials or downloaded images are retained. */
 class ReaderDocumentCache(private val budget: Long=4L*1024*1024,private val limit: Int=8) {
     data class Key(val identity: String,val html: String,val plain: String,val attachments: List<Attachment>,
-        val history: HtmlMail.HistoryAnalysis,val external: Boolean,val foreground: String,val background: String,val originalScale: Boolean=false)
+        val history: HtmlMail.HistoryAnalysis,val external: Boolean,val foreground: String,val background: String,val originalScale: Boolean=false,
+        val outerQuote: Boolean=false,val openSignatures: Set<Int> = emptySet())
     private data class Entry(val document: MailHtmlDocument,val bytes: Long)
     private val entries=LinkedHashMap<Key,Entry>(8,0.75f,true)
     private var bytes=0L
     @Synchronized fun peek(key: Key)=entries[key]?.document
     fun prepare(key: Key): MailHtmlDocument {
         synchronized(this){entries[key]?.let{return it.document}}
-        val doc=HtmlMail.document(key.html,key.plain,key.attachments,key.history,key.external,key.foreground,key.background,key.identity,key.originalScale)
+        val doc=HtmlMail.readerDocument(key.html,key.plain,key.attachments,key.history,key.external,key.foreground,
+            key.background,key.identity,key.originalScale,key.outerQuote,key.openSignatures)
         val historyHtml=key.history.currentHtml
         val historyBytes=(if(historyHtml===key.html)0L else 2L*historyHtml.length)+2L*key.history.quotedHtml.length
         val size=2L*(key.identity.length+key.html.length+key.plain.length+doc.html.length)+historyBytes+

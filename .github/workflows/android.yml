@@ -17,7 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-  LIFTZIP_BASELINE_RUN: '49809078793'
+  LIFTZIP_BASELINE_RUN: '50061190010'
 
 jobs:
   build:
@@ -160,6 +160,10 @@ jobs:
             adb shell dumpsys package ru.liftzip.mail | sed 's/^[[:space:]]*//' | grep -Fx "versionName=$(python3 -c 'import json; print(json.load(open("app/build/outputs/apk/debug/output-metadata.json"))["elements"][0]["versionName"])')" >> upgrade-check.txt
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am force-stop ru.liftzip.mail
+            adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderDeviceTest#deepHistoryKeepsWidthInReceivedMail,ru.liftzip.mail.ReaderDeviceTest#deepHistoryKeepsWidthInSentMail,ru.liftzip.mail.ReaderDeviceTest#deepHistoryKeepsWidthInEditor' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > deep-check.txt
+            cat deep-check.txt
+            for image in deep-inbox deep-sent deep-editor deep-open; do adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > $image.png; done
+            grep -Fx 'OK (3 tests)' deep-check.txt
             adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderDeviceTest#replyEditorOpensNestedHtmlInPlace,ru.liftzip.mail.ReaderDeviceTest#replyEditorOpensNestedPlainInPlace,ru.liftzip.mail.ComposeDeviceTest#quoteStaysSeparateAndCanBeExcludedWithoutChangingSource,ru.liftzip.mail.ComposeDeviceTest#missingInlineResourcesBlockSendOnlyWhileTheirQuoteIsIncluded,ru.liftzip.mail.ReplyExitDeviceTest' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > reply-check.txt
             cat reply-check.txt
             for image in reply-folded reply-expanded reply-notice; do adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > $image.png; done
@@ -218,6 +222,8 @@ jobs:
           name: device-test-reports
           path: |
             upgrade-check.txt
+            deep-check.txt
+            deep-*.png
             reply-check.txt
             reply-*.png
             mail-layout-check.txt
@@ -277,8 +283,12 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -no-metrics
           script: |
+            # Keep the emulator in Settings between instrumentation activities.
+            # Pixel Launcher's cold-start ANR can otherwise take input focus.
+            adb shell am start -W -a android.settings.SETTINGS
+            adb shell am force-stop --user 0 com.google.android.apps.nexuslauncher
             bash ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=ru.liftzip.mail.HtmlMailDeviceTest#aWideSpreadsheetTableKeepsWordsIntactAtReadingWidth,ru.liftzip.mail.HtmlMailDeviceTest#spreadsheetWithNonbreakingBlankCellsKeepsWordsIntactAtReadingWidth,ru.liftzip.mail.ReaderDeviceTest#reopeningUsesWarmGeometryAndStartsWithCollapsedHistory -Pandroid.testInstrumentationRunnerArguments.timeout_msec=120000
-            bash ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=ru.liftzip.mail.ReaderZoomDeviceTest -Pandroid.testInstrumentationRunnerArguments.timeout_msec=120000
+            bash ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=ru.liftzip.mail.ReaderZoomDeviceTest,ru.liftzip.mail.ReaderDeviceTest#plainHistoryAndButtonShareNativeScaleWithoutReloadingDuringZoom,ru.liftzip.mail.ReaderDeviceTest#pinchOnHistoryDoesNotOpenIt,ru.liftzip.mail.ReaderDeviceTest#plainAndHtmlReadersUseTheSameNeutralHistoryCapsule,ru.liftzip.mail.ReaderDeviceTest#htmlHistoryControlRemainsVisibleWhenZoomHidesReaderChrome,ru.liftzip.mail.ReaderDeviceTest#currentBlockquoteSurvivesAndConfirmedHistoryExpandsWithoutDuplication -Pandroid.testInstrumentationRunnerArguments.timeout_msec=120000
             mkdir -p ui-checks
             for image in reader-initial reader-zoom-hidden reader-reset reader-partial-no-overlap reader-fitted-base html-spreadsheet-fit html-spreadsheet-nbsp-fit; do adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > ui-checks/$image.png; done
       - name: Review reader screenshots

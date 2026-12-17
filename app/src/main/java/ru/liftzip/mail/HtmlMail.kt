@@ -16,7 +16,7 @@ sealed interface MailImageSource {
     data class Remote(val url: String): MailImageSource
     data class Data(val mime: String,val base64: String): MailImageSource
 }
-data class MailHtmlDocument(val html: String,val images: Map<String,MailImageSource>,val externalImages: Boolean,val layoutWidth: Int=0,val externalAllowed: Boolean=false,val originalScale: Boolean=false)
+data class MailHtmlDocument(val html: String,val images: Map<String,MailImageSource>,val externalImages: Boolean,val layoutWidth: Int=0,val externalAllowed: Boolean=false,val originalScale: Boolean=false,val signatureCount: Int=0)
 
 /** HTML remains data. Only the renderer's generated image URLs can request resources. */
 object HtmlMail {
@@ -176,7 +176,8 @@ object HtmlMail {
         },doc.body())
         return out.toString().replace('\u00a0',' ').replace("\uFFFC","").replace(Regex("[ \\t]+\\n"),"\n").replace(Regex("\\n{3,}"),"\n\n").trim()
     }
-    fun plain(source: String): String {
+    fun plain(source: String): String = "<div class=\"mail-plain\">${plainFragment(source)}</div>"
+    internal fun plainFragment(source: String): String {
         val out=StringBuilder();var end=0
         for(match in links.findAll(source)) {
             var raw=match.value.trimEnd('.',',',';','!','?')
@@ -188,7 +189,7 @@ object HtmlMail {
             end=match.range.first+raw.length
         }
         out.append(escape(source.substring(end)))
-        return "<div class=\"mail-plain\">$out</div>"
+        return out.toString()
     }
     const val MAX_VIEWPORT_PIXELS=8192
     fun height(content: Int,scale: Float,viewport: Int=MAX_VIEWPORT_PIXELS): Int {
@@ -523,14 +524,21 @@ object HtmlMail {
         root.select("img[src]").filterNot(::trackingPixel).mapNotNull{inlineImage(it.attr("src"),attachments)}
 
     fun document(html: String,plain: String,attachments: List<Attachment>,history: HistoryAnalysis=noHistory(html),external: Boolean=false,
-        foreground: String="#20241f",background: String="#f8f9f6",identity: String="",originalScale: Boolean=false): MailHtmlDocument {
+        foreground: String="#20241f",background: String="#f8f9f6",identity: String="",originalScale: Boolean=false): MailHtmlDocument =
+        readerDocument(html,plain,attachments,history,external,foreground,background,identity,originalScale,false,emptySet())
+
+    internal fun readerDocument(html: String,plain: String,attachments: List<Attachment>,history: HistoryAnalysis,
+        external: Boolean,foreground: String,background: String,identity: String,originalScale: Boolean,
+        outerQuote: Boolean,openSignatures: Set<Int>): MailHtmlDocument {
         val currentHtml=html.takeIf{it.isNotBlank()}?.let{history.currentHtml}
-        val source=currentHtml?:this.plain(plain)
+        val source=currentHtml ?: if (plain.contains("--") || plain.contains("> >") || plain.contains(">>>"))
+            CompactQuotes.fromText(plain) else this.plain(plain)
         val namespace=MailImageLimits.hash(identity+source+external+attachments.joinToString{it.path+it.contentId})
         val doc=Jsoup.parseBodyFragment(cleanSource(source))
         // Serialization must preserve text nodes: .mail-plain renders their line
         // breaks and spaces with pre-wrap, and sender HTML can also preserve them.
         doc.outputSettings().prettyPrint(false)
+        val signatureCount=CompactQuotes.apply(doc.body(),outerQuote,openSignatures)
         // White/grey page and text backgrounds blend into the selected reading theme.
         // Keep colour highlights, dark areas, gradients and background images unchanged.
         doc.select("[bgcolor]").forEach{element->if(neutralFill(element.attr("bgcolor")))element.removeAttr("bgcolor")}
@@ -626,7 +634,7 @@ object HtmlMail {
             #mail-history-toggle{display:inline-flex!important;align-items:center!important;gap:5px!important;box-sizing:border-box!important;min-width:52px!important;height:28px!important;margin:12px 0!important;padding:3px 10px!important;border:1px solid #b8b8b8!important;border-radius:999px!important;background:#e6e6e6!important;color:#191919!important;font:14px/22px sans-serif!important;text-decoration:none!important;white-space:nowrap!important;-webkit-tap-highlight-color:transparent}
             #mail-history-toggle:active{background:#d6d6d6!important}
             </style></head><body style="padding-left:$leftInset!important;padding-right:$rightInset!important">${doc.body().html()}</body></html>""".trimIndent()
-        return MailHtmlDocument(wrapped,resources,hasExternal,layout,external,originalScale)
+        return MailHtmlDocument(wrapped,resources,hasExternal,layout,external,originalScale,signatureCount)
     }
     /** One forward scan, including malformed input; nested url( text cannot cause regex backtracking. */
     private fun rewriteCss(value: String,resolve: (String)->String?): String {
