@@ -858,7 +858,7 @@ class ReaderDeviceTest {
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
         history.assertExpanded(false)
         val button=history.settledPaintedBounds(view)
-        pinchHistoryAt(Offset(button.exactCenterX(),button.exactCenterY()),view.resources.displayMetrics.density)
+        pinchHistoryAt(button)
         rule.waitUntil(10000){!rule.onNodeWithContentDescription("Назад").isDisplayed()}
         rule.onNodeWithContentDescription("Назад").assertIsNotDisplayed()
         tapVisibleHistory(view,history,true)
@@ -940,11 +940,19 @@ class ReaderDeviceTest {
         rule.waitUntil(10000){drawer.currentValue==DrawerValue.Closed}
         rule.runOnIdle{assertSame(view,webView())}
     }
-    private fun pinchHistoryAt(focus: Offset, gestureDensity: Float) {
+    private fun pinchHistoryAt(button: android.graphics.Rect) {
+        // The first DOWN owns the gesture. Starting above a short reply sends
+        // it to the Compose header, which zooms around the viewport centre.
+        // Measure the initial span on the actual message, around its control.
+        val focus=Offset(button.exactCenterX(),button.exactCenterY())
+        val span=button.height().toFloat()
+        val first=focus-Offset(0f,span)
+        val body=rule.onNodeWithTag("mail-body").fetchSemanticsNode().boundsInRoot
+        assertTrue("Pinch must start on the letter: $first outside $body",body.contains(first))
         rule.onRoot().performTouchInput {
-            down(0,focus-Offset(0f,70f*gestureDensity));down(1,focus+Offset(0f,70f*gestureDensity))
+            down(0,first);down(1,focus+Offset(0f,span))
             repeat(10) { step->
-                val distance=(70f+(step+1)*9f)*gestureDensity
+                val distance=span*(1f+(step+1)*0.15f)
                 moveTo(0,focus-Offset(0f,distance));moveTo(1,focus+Offset(0f,distance));move()
             }
             up(1);up(0)
@@ -960,7 +968,7 @@ class ReaderDeviceTest {
         history.assertExpanded(false)
         val button=history.settledPaintedBounds(view)
         var before=0f;rule.runOnIdle{before=view.scale}
-        pinchHistoryAt(Offset(button.exactCenterX(),button.exactCenterY()),view.resources.displayMetrics.density)
+        pinchHistoryAt(button)
         rule.waitUntil(10000){var enlarged=false;rule.runOnUiThread{enlarged=view.scale>before*1.05f};enlarged}
         rule.onNodeWithContentDescription("Вернуть исходный масштаб").performClick()
         history.settledPaintedBounds(view)
@@ -1197,7 +1205,7 @@ class ReaderDeviceTest {
         var generation=0L
         var scale=0f
         rule.runOnIdle{generation=view.documentGeneration();scale=view.scale}
-        pinchHistoryAt(Offset(before.exactCenterX(),before.exactCenterY()),view.resources.displayMetrics.density)
+        pinchHistoryAt(before)
         rule.waitUntil(10_000) {
             var enlarged=false
             rule.runOnUiThread{enlarged=view.scale>scale*1.3f}
