@@ -2,6 +2,9 @@ package ru.liftzip.mail
 
 import java.io.Serializable
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 import org.jsoup.Jsoup
@@ -19,8 +22,9 @@ data class QuotedSource(
     fun attribution(legacy: Boolean = false): String {
         if (kind == "reply" && !legacy) {
             val withAddress = '@' in sender
-            val pattern = if (withAddress) "EEEE, d MMMM yyyy 'г. в' HH:mm XXX" else "d MMMM yyyy 'г.' HH:mm XXX"
-            val dateText = SimpleDateFormat(pattern, Locale.forLanguageTag("ru-RU")).format(Date(date))
+            val pattern = if (withAddress) "EEEE, d MMMM yyyy 'г. в' HH:mm xxx" else "d MMMM yyyy 'г.' HH:mm xxx"
+            val dateText = Instant.ofEpochMilli(date).atZone(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern(pattern, Locale.forLanguageTag("ru-RU")))
             return if (withAddress) "$dateText от $sender:" else "$dateText $sender писал(а):"
         }
         val whenSent=SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss Z",Locale.US).format(Date(date))

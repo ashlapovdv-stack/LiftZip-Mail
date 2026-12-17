@@ -87,7 +87,6 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -108,21 +107,18 @@ class MainActivity: ComponentActivity() {
             if (intent === request) setIntent(request.cloneFilter())
             mailModel.requestedDraft.value = request
         } else {
-            setIntent(request)
+            // Keep the launch URI stable. A new notification belongs to the pending
+            // request, not to the Intent that Android reuses when recreating the Activity.
             handleNotification(request)
         }
     }
-    private val requestedMessage=MutableStateFlow<NotificationOpenRequest?>(null)
+    private val requestedMessage get() = mailModel.requestedMessage
     private fun handleNotification(intent: Intent?) {
         requestedMessage.value=NotificationNavigation.destination(intent?.dataString,intent?.getStringExtra(MailNotifications.MESSAGE_EXTRA),
             intent?.getBooleanExtra("mail-open-inbox",false)==true)?.let{NotificationOpenRequest(it, reply=intent?.action==MailNotifications.REPLY)}
     }
     private fun consumeNotification(token: String) {
-        if(requestedMessage.value?.token!=token)return
         requestedMessage.update{NotificationNavigation.consume(it,token)}
-        intent.data=null
-        intent.removeExtra(MailNotifications.MESSAGE_EXTRA)
-        intent.removeExtra("mail-open-inbox")
     }
     override fun onStart() {
         (application as MailApplication).logMailVisibility(true)
@@ -143,9 +139,9 @@ class MainActivity: ComponentActivity() {
         val refreshHz = if (Build.VERSION.SDK_INT >= 30) display?.refreshRate else null
         (application as MailApplication).startupFrameProbe.start(window, refreshHz ?: 60f)
         edgeMailWindow()
-        if (!SharedDrafts.accepts(intent) ||
-            (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0)
-        ) receive(intent)
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            receive(intent)
+        }
         setContent {
             val vm = mailModel
             val share by vm.requestedDraft.collectAsStateWithLifecycle()
@@ -158,6 +154,8 @@ class MainActivity: ComponentActivity() {
         }
     }
 }
+
+private val LocalReaderNoticeAnchor = staticCompositionLocalOf<(Float?) -> Unit> { {} }
 
 private val Olive=Color(0xFF4C5D47)
 private val Paper=Color(0xFFF8F9F6)
@@ -450,30 +448,33 @@ private val Paper=Color(0xFFF8F9F6)
                     if(message==null)MissingMessageScreen(onBack={goInbox()})
                     else ReaderDrawer(s,currentAccount,serverPath,onAccount={currentAccount=it;serverPath=null;goInbox()},onEnable=vm::setAccountEnabled,
                         onFolder={folder=it;serverPath=null;goInbox()},onServerFolder={currentAccount=it.accountId;folder=MailFolder.INBOX;serverPath=it.path;goInbox()},
-                        onQueue={route="actions"},onAdd={route="add"},onSettings={route="settings"}) { ReaderScreen(message,s.accounts.find{it.id==message.accountId},s.busy || message.previewOnly || !message.contentCached,ownAddresses=s.accounts.map{it.email},attachmentBusy=s.attachmentBusy,onBack={goInbox()},onStar={vm.star(message)},
-                        onInline={file->vm.inlineImage(message,file)},onThumbnail={file->vm.thumbnailImage(message,file)},onLink={url->HtmlMail.link(url)?.let{safe->runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(safe)).addCategory(Intent.CATEGORY_BROWSABLE))}.onFailure{vm.notice("Не удалось открыть ссылку",error=true)}}},
-                        onDownload={attachment->
-                            if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q)vm.download(message,attachment)
-                            else{download=message to attachment;saveFile.launch(attachment.name)}
-                        },
-                        onSaveOriginal={originalMessage=message;saveOriginal.launch(OriginalMessageFile.name(message.subject))},
-                        onOpenAttachment={file->vm.openAttachment(message,file){if(route=="reader" && selected==message.id)openFile(it)}},
-                        onOpenLocal={file->openFile(OpenedAttachment(file.uri,file.name,AttachmentRules.mime(file.name,file.mime)))},
-                        onDelete={
-                            vm.deleteMessages(setOf(message.id)){removed->
-                                if(message.id in removed && route=="reader" && selected==message.id)goInbox()
-                            }
-                        },
-                        onSpam={vm.spamMessages(setOf(message.id),SpamRules.junk(message)){moved->if(message.id in moved && route=="reader" && selected==message.id)goInbox()}},
-                        onNoticeAnchor={anchor("reader",it)},
-                        onReply={vm.reply(message){ready->
-                            if(route=="reader" && selected==message.id)compose(ready)
-                            route=="compose" && draft?.id==ready.id
-                        }},
-                        loadingError=s.openingError?.takeIf{it.first==message.id}?.second,onRetryLoad={vm.openMessage(message.id)},onForward={
-                            val senderId=SenderRules.forNewMessage(s.accounts,s.defaultAccountId,message.accountId)?:message.accountId
-                            vm.forward(message,senderId){ready->if(route=="reader" && selected==message.id)compose(ready)else vm.notice("Пересылка подготовлена в черновиках")}
-                        }) }
+                        onQueue={route="actions"},onAdd={route="add"},onSettings={route="settings"}) {
+                        CompositionLocalProvider(LocalReaderNoticeAnchor provides { top: Float? -> anchor("reader",top) }) {
+                            ReaderScreen(message,s.accounts.find{it.id==message.accountId},s.busy || message.previewOnly || !message.contentCached,ownAddresses=s.accounts.map{it.email},attachmentBusy=s.attachmentBusy,onBack={goInbox()},onStar={vm.star(message)},
+                                onInline={file->vm.inlineImage(message,file)},onThumbnail={file->vm.thumbnailImage(message,file)},onLink={url->HtmlMail.link(url)?.let{safe->runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(safe)).addCategory(Intent.CATEGORY_BROWSABLE))}.onFailure{vm.notice("Не удалось открыть ссылку",error=true)}}},
+                                onDownload={attachment->
+                                    if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q)vm.download(message,attachment)
+                                    else{download=message to attachment;saveFile.launch(attachment.name)}
+                                },
+                                onSaveOriginal={originalMessage=message;saveOriginal.launch(OriginalMessageFile.name(message.subject))},
+                                onOpenAttachment={file->vm.openAttachment(message,file){if(route=="reader" && selected==message.id)openFile(it)}},
+                                onOpenLocal={file->openFile(OpenedAttachment(file.uri,file.name,AttachmentRules.mime(file.name,file.mime)))},
+                                onDelete={
+                                    vm.deleteMessages(setOf(message.id)){removed->
+                                        if(message.id in removed && route=="reader" && selected==message.id)goInbox()
+                                    }
+                                },
+                                onSpam={vm.spamMessages(setOf(message.id),SpamRules.junk(message)){moved->if(message.id in moved && route=="reader" && selected==message.id)goInbox()}},
+                                onReply={vm.reply(message){ready->
+                                    if(route=="reader" && selected==message.id)compose(ready)
+                                    route=="compose" && draft?.id==ready.id
+                                }},
+                                loadingError=s.openingError?.takeIf{it.first==message.id}?.second,onRetryLoad={vm.openMessage(message.id)},onForward={
+                                    val senderId=SenderRules.forNewMessage(s.accounts,s.defaultAccountId,message.accountId)?:message.accountId
+                                    vm.forward(message,senderId){ready->if(route=="reader" && selected==message.id)compose(ready)else vm.notice("Пересылка подготовлена в черновиках")}
+                            })
+                        }
+                    }
                 }
                 s.accounts.isEmpty() -> Welcome(onAdd={route="add"})
                 else -> {
@@ -994,7 +995,7 @@ private fun folderIcon(folder: MailFolder)=when(folder){MailFolder.INBOX->Icons.
 }
 internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis()-time<24*3600000L)"HH:mm" else "d MMM",Locale("ru")).format(Date(time))
 
-@Composable internal fun ReaderScreen(m: MailItem,account: MailAccount?,busy: Boolean,ownAddresses: List<String>,attachmentBusy: Set<String>,onBack: ()->Unit,onStar: ()->Unit,onInline: suspend (Attachment)->OpenedAttachment,onLink: (String)->Unit,onDownload: (Attachment)->Unit,onOpenAttachment: (Attachment)->Unit,onOpenLocal: (OutgoingFile)->Unit,onReply: ()->Unit,onForward: ()->Unit,onSpam: (() -> Unit)?=null,onThumbnail: (suspend (Attachment)->OpenedAttachment)?=null,loadingError: String?=null,onRetryLoad: ()->Unit={},onSaveOriginal: (() -> Unit)?=null,onDelete: (() -> Unit)?=null,onNoticeAnchor: (Float?)->Unit={}) {
+@Composable internal fun ReaderScreen(m: MailItem,account: MailAccount?,busy: Boolean,ownAddresses: List<String>,attachmentBusy: Set<String>,onBack: ()->Unit,onStar: ()->Unit,onInline: suspend (Attachment)->OpenedAttachment,onLink: (String)->Unit,onDownload: (Attachment)->Unit,onOpenAttachment: (Attachment)->Unit,onOpenLocal: (OutgoingFile)->Unit,onReply: ()->Unit,onForward: ()->Unit,onSpam: (() -> Unit)?=null,onThumbnail: (suspend (Attachment)->OpenedAttachment)?=null,loadingError: String?=null,onRetryLoad: ()->Unit={},onSaveOriginal: (() -> Unit)?=null,onDelete: (() -> Unit)?=null) {
     val theme=MaterialTheme.colorScheme
     val accent=MailIcons.blue
     val readerColors=theme.copy(primary=accent,onPrimary=Color.White,surface=Color.White,background=Color.White,
@@ -1246,7 +1247,7 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
             drawRoundRect(Color.Gray.copy(alpha=0.65f),topLeft=Offset(start,0f),size=androidx.compose.ui.geometry.Size(bar,size.height),cornerRadius=androidx.compose.ui.geometry.CornerRadius(size.height/2))
         })
         if (!zoomControls) {
-            val reportAnchor by rememberUpdatedState(onNoticeAnchor)
+            val reportAnchor by rememberUpdatedState(LocalReaderNoticeAnchor.current)
             DisposableEffect(Unit) { onDispose { reportAnchor(null) } }
             ReaderActions(
             canReply = !FolderRules.sent(m), enabled = !busy, onReply = onReply, onForward = onForward,

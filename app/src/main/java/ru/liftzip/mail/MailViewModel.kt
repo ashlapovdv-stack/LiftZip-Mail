@@ -31,6 +31,7 @@ data class UiState(val loaded: Boolean=false,val accounts: List<MailAccount> = e
 private data class UnreadScope(val enabled: Boolean=false,val accountId: String?=null)
 
 class MailViewModel(app: Application): AndroidViewModel(app) {
+    internal val requestedMessage = MutableStateFlow<NotificationOpenRequest?>(null)
     internal val requestedDraft = MutableStateFlow<android.content.Intent?>(null)
     private val mailApp=app as MailApplication
     private val repo=mailApp.repository

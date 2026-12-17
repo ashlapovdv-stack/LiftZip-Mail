@@ -38,6 +38,11 @@ class ReplyExitDeviceTest {
                     awaitEditor()
                     scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                     ui.waitUntil(20_000) { ui.onAllNodesWithTag("reader-actions").fetchSemanticsNodes().isNotEmpty() }
+                    // Returning to the reader consumed the notification. Recreating the
+                    // Activity must not start another reply or leave a draft behind.
+                    scenario.recreate()
+                    ui.waitUntil(20_000) { ui.onAllNodesWithTag("reader-actions").fetchSemanticsNodes().isNotEmpty() }
+                    ui.onNodeWithTag("compose-quote").assertDoesNotExist()
                     ui.onNodeWithContentDescription("Ответили").assertIsDisplayed()
                     ui.onNodeWithText("Черновик сохранён").assertDoesNotExist()
                     assertFalse(db.messages().any { it.accountId == account.id && it.localFolder == "drafts" })

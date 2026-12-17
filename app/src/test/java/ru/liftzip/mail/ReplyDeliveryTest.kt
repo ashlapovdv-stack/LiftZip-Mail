@@ -66,6 +66,7 @@ class ReplyDeliveryTest {
         val outer = Jsoup.parse(decoded.html).selectFirst("blockquote")!!
         val title = outer.selectFirst(".gmail_attr")!!.text()
         assertTrue(title.contains("от Коллега <sender@example.org>"))
+        assertTrue(Regex("""[+-]\d{2}:\d{2} от """).containsMatchIn(title))
         assertTrue(decoded.text.lines().contains(title))
         assertFalse(decoded.text.contains("wrote:"))
         assertTrue(outer.attr("style").contains("#0077ff"))
