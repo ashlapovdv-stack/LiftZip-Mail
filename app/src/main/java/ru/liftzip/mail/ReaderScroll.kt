@@ -33,7 +33,17 @@ class ReaderScroll(val outer: ScrollState) {
     var viewportHeight by mutableIntStateOf(0)
     // The full letter at reading scale, before WebView is capped to one viewport.
     var documentHeight by mutableIntStateOf(0)
-    val longLetter: Boolean get() = viewportHeight > 0 && documentHeight > 2L * viewportHeight
+    fun spansMoreThanTwoScreens(footerHeight: Int): Boolean {
+        val readingHeight = viewportHeight - footerHeight
+        return readingHeight > 0 && documentHeight > 2L * readingHeight
+    }
+
+    fun atEnd(gap: Int): Boolean {
+        if (!outer.canScrollBackward || outer.maxValue - outer.value > gap) return false
+        // A signature or a quote can grow the native document while the outer
+        // column is still at its old end. The text fallback scrolls only in Compose.
+        return view == null || nativeScrollY.toLong() + viewportHeight + gap >= documentHeight
+    }
     var view: MailHtmlWebView?=null
     var horizontal by mutableStateOf(HorizontalScrollMetrics())
     private val windows=LinkedHashMap<MailHtmlWebView,Int>()

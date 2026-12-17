@@ -179,11 +179,28 @@ class ReaderDeviceTest {
             else reader(item)
         } }
         val view = loaded()
+        // Native find-in-page also scrolls to the first match. In an expanded
+        // letter that can be the sender's first signature, far above the toggle.
+        // Check the end after Chromium commits the scroll, before taking the shot.
+        fun scrollToSignature() {
+            val committed = java.util.concurrent.atomic.AtomicBoolean()
+            rule.runOnUiThread { view.afterVisualLayout { committed.set(true) } }
+            rule.waitUntil(15_000) {
+                if (!committed.getAndSet(false)) return@waitUntil false
+                rule.runOnIdle {
+                    val moved = checkNotNull(view.scrollPage).invoke(view.contentHeight * view.scale + view.height)
+                    if (moved == 0f) true else {
+                        view.afterVisualLayout { committed.set(true) }
+                        false
+                    }
+                }
+            }
+        }
         assertEquals(1, matches(view, "Служба доставки"))
         assertEquals(1, matches(view, "Показать подпись"))
         assertEquals(1, matches(view, "Документы к заказу"))
+        scrollToSignature()
         rule.runOnIdle {
-            checkNotNull(view.scrollPage).invoke(view.contentHeight * view.scale + view.height)
             assertFalse(view.settings.javaScriptEnabled)
             assertFalse(view.canScrollHorizontally(1))
         }
@@ -204,7 +221,7 @@ class ReaderDeviceTest {
         }
         toggle(2)
         assertEquals(1, matches(view, "Скрыть подпись"))
-        rule.runOnIdle { checkNotNull(view.scrollPage).invoke(view.contentHeight * view.scale + view.height) }
+        scrollToSignature()
         rule.waitForIdle()
         if (mode == "inbox") saveDeviceScreenshot(rule, "deep-open")
         toggle(1)
@@ -1025,6 +1042,12 @@ class ReaderDeviceTest {
             assertFalse(view.canScrollVertically(1))
         }
         up.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        // Independent WebView movement (e.g. navigating a match inside the
+        // letter) must not leave the arrow visible on an earlier page.
+        rule.runOnIdle { assertTrue(view.scrollContent(-view.height) < 0) }
+        up.assertDoesNotExist()
+        rule.runOnIdle { assertTrue(view.scrollContent(view.height) > 0) }
+        up.assertIsDisplayed()
         val arrow = up.fetchSemanticsNode().boundsInRoot
         val body = rule.onNodeWithTag("mail-native-window").fetchSemanticsNode().boundsInRoot
         assertTrue("The arrow covers the last line", arrow.top >= body.bottom)

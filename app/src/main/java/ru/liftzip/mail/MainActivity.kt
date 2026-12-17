@@ -1247,11 +1247,9 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
                     })
             }
             // A stable slot after the text keeps the last line and the fixed actions clear.
-            if (scroll.longLetter) {
+            if (scroll.spansMoreThanTwoScreens(footerHeight)) {
                 val gap = with(LocalDensity.current) { 16.dp.roundToPx() }
-                val atEnd by remember(outer, gap) { derivedStateOf {
-                    outer.canScrollBackward && outer.maxValue - outer.value <= gap
-                } }
+                val atEnd by remember(scroll, gap) { derivedStateOf { scroll.atEnd(gap) } }
                 Box(Modifier.fillMaxWidth().padding(end = 16.dp, top = 12.dp, bottom = 4.dp).height(48.dp),
                     contentAlignment = Alignment.CenterEnd) {
                     ReturnToTopButton(atEnd && !zoomControls && !pinchActive, "Вернуться к началу письма",
