@@ -451,17 +451,22 @@ class ReaderZoomDeviceTest {
         val view=loaded()
         rule.waitUntil(15_000){rule.onAllNodesWithText("Подготавливаем письмо…").fetchSemanticsNodes().isEmpty()}
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
-        // The link is the last element after a 100,000 CSS-pixel spacer. Put the underlying
-        // scroll view at the physical end directly, so no implicit accessibility scroll can
-        // move the reference point during the first pinch.
+        // The link follows a 100,000 CSS-pixel spacer. Reach the end through the reader:
+        // the WebView alone cannot scroll through the Compose inset under the action bar.
+        // Do this only once, before measuring the first frame.
         rule.waitUntil(15_000) {
             var longPage=false
             rule.runOnUiThread { longPage=view.progress==100 && view.interactionEnabled && view.contentHeight*view.scale>view.height*2 }
             longPage
         }
-        rule.runOnUiThread { view.scrollContent(Int.MAX_VALUE) }
+        rule.runOnIdle {
+            val scroll = checkNotNull(view.scrollPage)
+            scroll(view.contentHeight * view.scale + view.height)
+        }
         history.assertExpanded(false)
         var button = history.settledPaintedBounds(view)
+        val footer = rule.onNodeWithTag("reader-actions").fetchSemanticsNode().boundsInRoot
+        assertTrue("History $button overlaps actions $footer", button.bottom < footer.top)
         val original = button.top.toFloat()
         val density=view.resources.displayMetrics.density
         repeat(10) {cycle->
