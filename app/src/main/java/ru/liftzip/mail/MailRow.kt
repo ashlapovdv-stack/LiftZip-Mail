@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.sp
         fontWeight = FontWeight.Medium, color = color.foreground)
 }
 
-@Composable private fun ResponseMark(reply: Boolean, words: Boolean, dark: Boolean) {
+@Composable internal fun ResponseMark(reply: Boolean, words: Boolean, dark: Boolean) {
     val tint = if (reply) {
         if (dark) Color(0xFF92CBFF) else MailIcons.blue
     } else {

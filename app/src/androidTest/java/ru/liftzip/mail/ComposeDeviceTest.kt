@@ -69,7 +69,9 @@ class ComposeDeviceTest {
         rule.onNodeWithText("Исключить цитату").performScrollTo().performClick()
         rule.runOnIdle{assertEquals("Ответ",draft.body);assertFalse(draft.quoteIncluded);assertEquals(quote,draft.quote)}
         rule.onNodeWithText("Включить цитату").performScrollTo().performClick()
-        rule.onNodeWithText("Исходное HTML-оформление сохранено").assertExists()
+        rule.onNodeWithText("Исходное HTML-оформление сохранено").assertDoesNotExist()
+        rule.waitUntil(30_000) { rule.onAllNodesWithTag("mail-body").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("compose-quote").assertIsDisplayed()
         saveDeviceScreenshot(rule,"compose-reply")
         rule.runOnIdle{assertTrue(draft.quoteIncluded);assertEquals(source.htmlBody,draft.quote!!.html)}
     }

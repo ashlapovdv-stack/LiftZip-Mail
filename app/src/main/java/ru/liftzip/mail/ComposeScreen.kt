@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalContext
@@ -43,10 +44,11 @@ import kotlinx.coroutines.withContext
 private val ComposeActionBlue = Color(0xFF1976E8)
 
 @Composable internal fun ComposeScreen(d: ComposeDraft,s: UiState,onChange: (ComposeDraft)->Unit,onBack: (ComposeDraft)->Unit,onDelete: ()->Unit,onSend: (ComposeDraft)->Unit,
-    onRetryForward: ()->Unit,onRemoveForward: (String)->Unit,onNoticeAnchor: (Float?)->Unit,onDefaultAccount: (String?)->Unit={},editorSession: ComposeEditorSession?=null) {
+    onRetryForward: ()->Unit,onRemoveForward: (String)->Unit,onNoticeAnchor: (Float?)->Unit,onDefaultAccount: (String?)->Unit={},editorSession: ComposeEditorSession?=null,
+    onSave: (ComposeDraft)->Unit=onBack, onLinkCopied: ()->Unit={}) {
     val ownSession=remember{ComposeEditorSession()}
     val session=editorSession?:ownSession
-    fun save()=session.flush(d){onChange(it);onBack(it)}
+    fun save(explicit: Boolean = false)=session.flush(d){onChange(it);if(explicit)onSave(it) else onBack(it)}
     fun send()=session.flush(d){onChange(it);onSend(it)}
     val context=LocalContext.current
     val contactStore=remember(context.applicationContext){ContactStore(context.applicationContext)}
@@ -193,7 +195,7 @@ private val ComposeActionBlue = Color(0xFF1976E8)
             Box {
                 IconButton(colors=actionColors,onClick={more=true},enabled=!s.busy){Icon(Icons.Outlined.MoreVert,"Действия с черновиком")}
                 DropdownMenu(expanded=more,onDismissRequest={more=false}) {
-                    DropdownMenuItem(text={Text("Сохранить черновик")},onClick={more=false;save()})
+                    DropdownMenuItem(text={Text("Сохранить черновик")},onClick={more=false;save(explicit=true)})
                     DropdownMenuItem(text={Text("Сделать ящиком по умолчанию")},onClick={more=false;onDefaultAccount(d.accountId)})
                     DropdownMenuItem(text={Text("Удалить черновик")},enabled=!s.busy,onClick={more=false;confirmDelete=true})
                 }
@@ -202,7 +204,15 @@ private val ComposeActionBlue = Color(0xFF1976E8)
     },bottomBar={Box(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()){
         Spacer(Modifier.fillMaxWidth().height(1.dp).onGloballyPositioned{onNoticeAnchor(it.boundsInRoot().top)})
     }}) { padding->
-        Column(Modifier.fillMaxSize().padding(padding).mailVerticalScroll(rememberScrollState())) {
+        val outer = rememberScrollState()
+        val scroll = remember(outer, d.id) { ReaderScroll(outer) }
+        val hasQuote = d.quote?.let { it.kind != "draft" || it.plain.isNotEmpty() || it.html.isNotEmpty() } == true
+        val scrolling = if (hasQuote) Modifier.onGloballyPositioned {
+            scroll.viewportTop = it.positionInWindow().y.toInt()
+            scroll.viewportHeight = it.size.height
+        }.mailNestedScroll(scroll.connection, scroll.drag).verticalScroll(outer)
+        else Modifier.mailVerticalScroll(outer)
+        Column(Modifier.fillMaxSize().padding(padding).then(scrolling)) {
             if(d.previousDeliveryUncertain)Text("Результат прошлой отправки неизвестен. Проверьте доставку перед повтором.",Modifier.padding(16.dp),color=colors.error)
             Box {
                 Row(Modifier.fillMaxWidth().heightIn(min=44.dp).clickable(enabled=!s.busy){senderMenu=true}.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -294,21 +304,8 @@ private val ComposeActionBlue = Color(0xFF1976E8)
                 })
             attachmentError?.let { Text(it, Modifier.padding(horizontal=16.dp), color=colors.error) }
             ComposeHtmlEditor(d,!s.busy,session,onChange)
-            d.quote?.takeUnless{it.kind=="draft" && it.plain.isEmpty() && it.html.isEmpty()}?.let{quote->
-                Column(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
-                    Row(verticalAlignment=Alignment.CenterVertically) {
-                        Text(when(quote.kind){"forward"->"Пересылаемое письмо";"draft"->"Содержимое черновика";else->"Цитируемое письмо"},Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
-                        TextButton(onClick={onChange(d.copy(quoteIncluded=!d.quoteIncluded))},enabled=!s.busy){Text(if(d.quoteIncluded)"Исключить цитату"else "Включить цитату")}
-                    }
-                    if(d.quoteIncluded)Row(Modifier.fillMaxWidth().padding(bottom=12.dp).height(IntrinsicSize.Min)) {
-                        Box(Modifier.width(2.dp).fillMaxHeight().background(Color(0xFFA58AC7)))
-                        Column(Modifier.padding(start=10.dp)) {
-                            if(quote.kind!="draft")Text(quote.attribution(),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant,maxLines=3,overflow=TextOverflow.Ellipsis)
-                            Text(quote.plain,style=MaterialTheme.typography.bodyMedium,maxLines=6,overflow=TextOverflow.Ellipsis)
-                            if(quote.html.isNotBlank())Text("Исходное HTML-оформление сохранено",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
-                        }
-                    }
-                }
+            if (hasQuote) ComposeQuote(d, requireNotNull(d.quote), scroll, !s.busy, onLinkCopied) {
+                onChange(d.copy(quoteIncluded = !d.quoteIncluded))
             }
             if(d.selectedForwardFiles().isNotEmpty())Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 val files=d.selectedForwardFiles()

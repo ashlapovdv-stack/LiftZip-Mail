@@ -78,4 +78,31 @@ class ReplyDeliveryTest {
         assertEquals("Принято", Jsoup.parse(decoded.html).text())
         assertEquals("<parent@example.org>", message.getHeader("In-Reply-To", null))
     }
+
+    @Test fun olderServerDraftRetainsEditableTextButAnExternalEditWins() {
+        val message = wire(draft, MimePurpose.DRAFT)
+        val mixed = message.content as Multipart
+        val parts = mixed.getBodyPart(0).content as Multipart
+        val oldDate = java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss Z", java.util.Locale.US)
+            .format(java.util.Date(source.date))
+        val oldTitle = "On $oldDate, Коллега <sender@example.org> wrote:"
+        val title = draft.quote!!.attribution()
+        val plain = (parts.getBodyPart(0).content as String).replace(title, oldTitle)
+        val html = (parts.getBodyPart(1).content as String)
+            .replace(ComposeContent.escaped(title), ComposeContent.escaped(oldTitle))
+            .replace("#0077ff", "#a58ac7")
+        fun read(content: String): DecodedMail {
+            parts.getBodyPart(0).setContent(plain, "text/plain; charset=UTF-8")
+            parts.getBodyPart(1).setContent(content, "text/html; charset=UTF-8")
+            mixed.getBodyPart(0).setContent(parts)
+            message.setContent(mixed)
+            message.saveChanges()
+            val bytes = ByteArrayOutputStream().also { message.writeTo(it) }.toByteArray()
+            return MimeReader().read(MimeMessage(session, bytes.inputStream()))
+        }
+        val restored = read(html)
+        assertEquals(draft.body, restored.composer?.text)
+        assertEquals(draft.quote, restored.composer?.quote)
+        assertNull(read(html.replace("Принято", "Другое решение")).composer)
+    }
 }

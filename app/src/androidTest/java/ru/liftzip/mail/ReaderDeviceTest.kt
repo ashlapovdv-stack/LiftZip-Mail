@@ -111,6 +111,51 @@ class ReaderDeviceTest {
         }
         rule.runOnIdle{android.util.Log.i("MailHistoryTest","expanded=$expanded generation=${view.documentGeneration()} url=${view.url} height=${view.contentHeight}")}
     }
+    @Test fun replyEditorOpensNestedHtmlInPlace() = checkReplyQuote(true)
+    @Test fun replyEditorOpensNestedPlainInPlace() = checkReplyQuote(false)
+
+    private fun checkReplyQuote(rich: Boolean) {
+        val account = MailAccount("a","Рабочая","me@example.org",provider=Provider.REG,
+            imapHost="imap.example.org",smtpHost="smtp.example.org")
+        val title = "среда, 4 ноября 2026 г. в 12:03 +03:00 от Автор <me@example.org>:"
+        val rows = listOf("Каталог 【样品】", "https://example.org/item?id=23") +
+            (1..16).map { "Позиция №$it" } + "Последняя позиция"
+        val html = "<div>Стоимость согласована</div><div>${ComposeContent.escaped(title)}</div>" +
+            "<blockquote style='border-left:1px solid blue;margin:8px 0;padding-left:10px'>" +
+            rows.joinToString("<br>") { if (it.startsWith("https:")) "<a href='$it'>$it</a>" else it } + "</blockquote>"
+        val original = message.copy(id="editor-$rich", sender="Коллега",senderEmail="sender@example.org",
+            recipients=account.email, subject="Поставка", date=1_800_000_000_000L,
+            body="Стоимость согласована\n\n$title\n" + rows.joinToString("\n") { "> $it" },
+            htmlBody=if (rich) html else "")
+        val quote = ComposeContent.quote(original, "reply")
+        var draft by mutableStateOf(ComposeDraft(accountId="a", to=original.senderEmail, subject="Re: Поставка",
+            quote=quote, body="Подтверждаю"))
+        rule.setContent { MailTheme {
+            ComposeScreen(draft,UiState(accounts=listOf(account)),{draft=it},{},{},{},{},{},{})
+        } }
+        val view = loaded()
+        val toggle = NativeHistoryControl(rule, "Предыдущие сообщения: 1")
+        toggle.assertExpanded(false)
+        assertEquals(1, matches(view, "Стоимость согласована"))
+        assertEquals(0, matches(view, "Последняя позиция"))
+        if (rich) saveDeviceScreenshot(rule,"reply-folded")
+        changeHistory(view,toggle,true,::tapPaintedHistoryCapsule)
+        if (rich) saveDeviceScreenshot(rule,"reply-expanded")
+        assertEquals(1, matches(view, "Последняя позиция"))
+        rule.runOnIdle {
+            assertFalse(view.settings.javaScriptEnabled)
+            assertFalse(view.settings.allowFileAccess)
+            assertTrue(view.settings.blockNetworkLoads)
+            assertEquals(quote, draft.quote)
+            assertEquals("Подтверждаю", draft.body)
+            assertTrue(draft.quoteIncluded)
+        }
+        changeHistory(view,toggle,false)
+        assertSame(view,unifiedHistoryView())
+        assertEquals(0, matches(view, "Последняя позиция"))
+        rule.onNodeWithTag("compose-body").assertTextEquals("Подтверждаю")
+    }
+
     @Test fun expandingHistoryKeepsAVisibleReplyUntilTheNewFrameIsReady() {
         val body="Current reply stays visible\n\nOn 7 Nov 2026, sender@example.com wrote:\n> Older reply"
         rule.setContent{MailTheme{reader(message.copy(id="history-visual-transition",body=body,htmlBody=""))}}

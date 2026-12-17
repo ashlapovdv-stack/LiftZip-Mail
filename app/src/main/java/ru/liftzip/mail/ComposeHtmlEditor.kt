@@ -53,7 +53,7 @@ internal class ComposeEditorSession {
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
 internal class ComposeEditorWebView(context: Context,val draftId: String,initial: String,
     private val session: ComposeEditorSession,private val changed: (String,String)->Unit,private val resized: (Int)->Unit,
-    private val previews: Map<String,String> = emptyMap()): WebView(context) {
+    private val previews: Map<String,String> = emptyMap(), private val editorMinHeight: Int = 280): WebView(context) {
     private var editingEnabled=true
     var ready=false;private set
     @Volatile private var alive=true
@@ -82,7 +82,7 @@ internal class ComposeEditorWebView(context: Context,val draftId: String,initial
                 session.input(this@ComposeEditorWebView,safe)
                 post{if(alive)changed(safe,plain)}
             }
-            @JavascriptInterface fun height(pixels: Int){post{if(alive)resized(pixels.coerceAtLeast(280))}}
+            @JavascriptInterface fun height(pixels: Int){post{if(alive)resized(pixels.coerceAtLeast(editorMinHeight))}}
             @JavascriptInterface fun paste(html: String,text: String){post{if(alive)insertHtml(if(html.isNotEmpty())ComposerHtml.clean(html)else ComposeContent.escaped(text).replace("\n","<br>"))}}
         },"EditorBridge")
         webViewClient=object: WebViewClient() {
@@ -113,7 +113,7 @@ internal class ComposeEditorWebView(context: Context,val draftId: String,initial
         val csp="default-src 'none'; script-src 'nonce-$nonce'; style-src 'unsafe-inline'; img-src https://compose.liftzip.invalid/inline/; frame-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'"
         loadDataWithBaseURL("https://compose.liftzip.invalid/", """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="$csp"><style>
           html,body{margin:0;padding:0;background:white;color:#303030;font:${HtmlMail.PLAIN_FONT}}
-          #editor{box-sizing:border-box;min-height:280px;padding:16px;outline:none;overflow-wrap:anywhere}
+          #editor{box-sizing:border-box;min-height:${editorMinHeight}px;padding:16px;outline:none;overflow-wrap:anywhere}
           #editor:empty:before{content:'Текст письма';color:#777;pointer-events:none}
           #editor img{max-width:100%;height:auto} #editor table{max-width:100%!important}
           #editor p,#editor div,#editor span,#editor a,#editor td,#editor th{white-space:normal!important;overflow-wrap:anywhere}
@@ -183,16 +183,17 @@ internal class ComposeEditorWebView(context: Context,val draftId: String,initial
     val current by rememberUpdatedState(draft)
     val change by rememberUpdatedState(onChange)
     var editorFocused by remember(draft.id){mutableStateOf(false)}
-    var height by remember(draft.id){mutableIntStateOf(280)}
+    val minimum = if (draft.quote?.kind == "reply" || draft.quote?.kind == "forward") 96 else 280
+    var height by remember(draft.id){mutableIntStateOf(minimum)}
     key(draft.id) {
         AndroidView(factory={context->ComposeEditorWebView(context,draft.id,ComposerHtml.initial(draft),session,{html,plain->
             if(current.id==draft.id)change(current.copy(bodyHtml=html,body=plain))
         },{height=it},draft.filesToSend().filter{it.contentId.isNotBlank()}.mapNotNull { file->
                 runCatching { file.contentId to file.uri }.getOrNull()
-            }.filterNotNull().toMap()).also{view->session.attach(view);view.onFocusChangeListener=View.OnFocusChangeListener{_,focused->editorFocused=focused}}},
+            }.filterNotNull().toMap(),editorMinHeight=minimum).also{view->session.attach(view);view.onFocusChangeListener=View.OnFocusChangeListener{_,focused->editorFocused=focused}}},
             update={view->view.setEditable(enabled)},
             onRelease={it.close()},
-            modifier=Modifier.fillMaxWidth().height(height.coerceIn(280,4000).dp).testTag("compose-body").semantics {
+            modifier=Modifier.fillMaxWidth().height(height.coerceAtMost(4000).dp).testTag("compose-body").semantics {
                 editableText=AnnotatedString(draft.body)
                 focused=editorFocused
                 if(!enabled)disabled()

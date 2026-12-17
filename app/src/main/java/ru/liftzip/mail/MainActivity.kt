@@ -315,6 +315,7 @@ private val Paper=Color(0xFFF8F9F6)
                             val ready=vm.notificationReply(message)
                             currentCoroutineContext().ensureActive()
                             if(route=="reader" && selected==id)compose(ready)
+                            if(draft?.id!=ready.id)vm.preserveDraft(ready)
                         } catch(e: CancellationException){throw e}
                         catch(e: Exception){vm.notice(friendlyError(e),error=true)}
                     }
@@ -329,11 +330,21 @@ private val Paper=Color(0xFFF8F9F6)
         vm.showUnread(route=="inbox" && serverPath==null && folder==MailFolder.UNREAD,currentAccount)
         if(s.loaded && route=="inbox")vm.showFolders(folder,currentAccount,serverPath)
     }
+    fun closeEditor(value: ComposeDraft, explicit: Boolean = false) {
+        if (route != "compose" || draft?.id != value.id) return
+        vm.saveDraft(value, explicit) {
+            if (route == "compose" && draft?.id == value.id) {
+                draft = null
+                if (value.responseKind == "reply" && selected != null && selected == value.responseTo)
+                    route = "reader"
+                else goInbox()
+            }
+        }
+    }
     RouteBackHandler(route,onPreview={preview=null;route="reader"},onMessage={goInbox()},onCompose={
-        val d=draft?.let(editorSession::snapshot)
-        if(d!=null && (ComposerHtml.hasContent(d)||d.subject.isNotBlank()||d.to.isNotBlank()||d.attachments.isNotEmpty()||d.forwarding!=null))
-            editorSession.flush(d){latest->vm.saveDraft(latest){if(route=="compose" && draft?.id==d.id){draft=null;goInbox()}}}
-        else {draft=null;goInbox()}
+        val current = draft
+        if (current == null) goInbox()
+        else if (!s.busy) editorSession.flush(current) { closeEditor(it) }
     },onHome={systemInbox()})
     val openingCachedInbox=s.startupInbox && route=="inbox" && folder==MailFolder.INBOX && currentAccount==null && serverPath==null
     SideEffect {
@@ -426,7 +437,8 @@ private val Paper=Color(0xFFF8F9F6)
                     val editor=draft!!
                     val stored=s.messages.find{it.id==editor.id}
                     val active=editor.copy(forwarding=s.forwarding[editor.id]?:stored?.forwarding?:editor.forwarding)
-                    key(active.id) { ComposeScreen(active,s,editorSession=editorSession,onChange={if(route=="compose" && draft?.id==it.id)draft=it},onBack={value->vm.saveDraft(value){if(route=="compose" && draft?.id==active.id){draft=null;goInbox()}}},
+                    key(active.id) { ComposeScreen(active,s,editorSession=editorSession,onChange={if(route=="compose" && draft?.id==it.id)draft=it},onBack={closeEditor(it)},
+                        onSave={closeEditor(it, explicit = true)},onLinkCopied={vm.notice("Ссылка скопирована")},
                         onDelete={vm.deleteDraft(active.id){if(route=="compose" && draft?.id==active.id){draft=null;goInbox()}}},onSend={value->vm.send(value){if(route=="compose" && draft?.id==active.id){draft=null;goInbox()}}},
                         onNoticeAnchor={anchor("compose",it)},onDefaultAccount=vm::setDefaultAccount,
                         onRetryForward={vm.retryForward(active.id)},onRemoveForward={vm.removeForwardFile(active.id,it)}) }
@@ -434,7 +446,7 @@ private val Paper=Color(0xFFF8F9F6)
                 route=="reader" -> {
                     val summary=s.messages.find{it.id==selected}
                     val full=s.opened?.takeIf{it.id==selected}?:openingSummary?.takeIf{it.id==selected}
-                    val message=full?.let{if(summary==null)it else it.copy(unread=summary.unread,starred=summary.starred)}?:summary
+                    val message=full?.let{if(summary==null)it else it.copy(unread=summary.unread,starred=summary.starred,answered=it.answered || summary.answered,forwarded=it.forwarded || summary.forwarded)}?:summary
                     if(message==null)MissingMessageScreen(onBack={goInbox()})
                     else ReaderDrawer(s,currentAccount,serverPath,onAccount={currentAccount=it;serverPath=null;goInbox()},onEnable=vm::setAccountEnabled,
                         onFolder={folder=it;serverPath=null;goInbox()},onServerFolder={currentAccount=it.accountId;folder=MailFolder.INBOX;serverPath=it.path;goInbox()},
@@ -453,7 +465,11 @@ private val Paper=Color(0xFFF8F9F6)
                             }
                         },
                         onSpam={vm.spamMessages(setOf(message.id),SpamRules.junk(message)){moved->if(message.id in moved && route=="reader" && selected==message.id)goInbox()}},
-                        onReply={vm.reply(message){ready->if(route=="reader" && selected==message.id)compose(ready)else vm.notice("Ответ подготовлен в черновиках")}},
+                        onNoticeAnchor={anchor("reader",it)},
+                        onReply={vm.reply(message){ready->
+                            if(route=="reader" && selected==message.id)compose(ready)
+                            route=="compose" && draft?.id==ready.id
+                        }},
                         loadingError=s.openingError?.takeIf{it.first==message.id}?.second,onRetryLoad={vm.openMessage(message.id)},onForward={
                             val senderId=SenderRules.forNewMessage(s.accounts,s.defaultAccountId,message.accountId)?:message.accountId
                             vm.forward(message,senderId){ready->if(route=="reader" && selected==message.id)compose(ready)else vm.notice("Пересылка подготовлена в черновиках")}
@@ -978,7 +994,7 @@ private fun folderIcon(folder: MailFolder)=when(folder){MailFolder.INBOX->Icons.
 }
 internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis()-time<24*3600000L)"HH:mm" else "d MMM",Locale("ru")).format(Date(time))
 
-@Composable internal fun ReaderScreen(m: MailItem,account: MailAccount?,busy: Boolean,ownAddresses: List<String>,attachmentBusy: Set<String>,onBack: ()->Unit,onStar: ()->Unit,onInline: suspend (Attachment)->OpenedAttachment,onLink: (String)->Unit,onDownload: (Attachment)->Unit,onOpenAttachment: (Attachment)->Unit,onOpenLocal: (OutgoingFile)->Unit,onReply: ()->Unit,onForward: ()->Unit,onSpam: (() -> Unit)?=null,onThumbnail: (suspend (Attachment)->OpenedAttachment)?=null,loadingError: String?=null,onRetryLoad: ()->Unit={},onSaveOriginal: (() -> Unit)?=null,onDelete: (() -> Unit)?=null) {
+@Composable internal fun ReaderScreen(m: MailItem,account: MailAccount?,busy: Boolean,ownAddresses: List<String>,attachmentBusy: Set<String>,onBack: ()->Unit,onStar: ()->Unit,onInline: suspend (Attachment)->OpenedAttachment,onLink: (String)->Unit,onDownload: (Attachment)->Unit,onOpenAttachment: (Attachment)->Unit,onOpenLocal: (OutgoingFile)->Unit,onReply: ()->Unit,onForward: ()->Unit,onSpam: (() -> Unit)?=null,onThumbnail: (suspend (Attachment)->OpenedAttachment)?=null,loadingError: String?=null,onRetryLoad: ()->Unit={},onSaveOriginal: (() -> Unit)?=null,onDelete: (() -> Unit)?=null,onNoticeAnchor: (Float?)->Unit={}) {
     val theme=MaterialTheme.colorScheme
     val accent=MailIcons.blue
     val readerColors=theme.copy(primary=accent,onPrimary=Color.White,surface=Color.White,background=Color.White,
@@ -1071,6 +1087,11 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
                     SenderAvatar(HeaderText.displayName(m.sender),m.senderEmail,Color.White,rememberContactPhotos())
                 }
                 Column(Modifier.padding(start=12.dp).weight(1f)) {Text(HeaderText.displayName(m.sender),fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis);Text(m.senderEmail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)}
+                if (m.answered || m.forwarded) Row(Modifier.padding(horizontal=4.dp),
+                    verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(3.dp)) {
+                    if (m.answered) ResponseMark(reply=true, words=false, dark=false)
+                    if (m.forwarded) ResponseMark(reply=false, words=false, dark=false)
+                }
                 Text(displayDate(m.date),style=MaterialTheme.typography.labelSmall)
                 IconButton(onClick={detailsExpanded=!detailsExpanded},colors=IconButtonDefaults.iconButtonColors(contentColor=accent)){Icon(if(detailsExpanded)Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,if(detailsExpanded)"Свернуть сведения" else "Показать сведения")}
             }
@@ -1187,20 +1208,8 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
                 messageHeader()
             }
             else {
-                val source=prepared.message
-                val parsed=prepared.conversation
-                val history=prepared.history
-                // All source formats share one native scale and document order.
-                val unifiedHistory=parsed.messages.isNotEmpty()
-                val unifiedHtml=remember(source.htmlBody,history,parsed,historyExpanded) {
-                    if(unifiedHistory) UnifiedReaderDocument.assemble(
-                        if(source.htmlBody.isNotBlank())history.currentHtml else HtmlMail.plain(parsed.current),
-                        QuoteDisplay.nested(history.quotedHtml,parsed.messages).ifBlank { "<blockquote style=\"margin:0;padding-left:12px;border-left:2px solid #a58ac7\">"+HtmlMail.plain(parsed.quotedBody.orEmpty())+"</blockquote>" },
-                        historyExpanded,history.messageCount(parsed)
-                    ) else source.htmlBody
-                }
-                val readingSource=remember(source,unifiedHtml){if(unifiedHistory)source.copy(htmlBody=unifiedHtml)else source}
-                val readingHistory=remember(unifiedHtml,history){if(unifiedHistory)HtmlMail.noHistory(unifiedHtml)else history}
+                val page = remember(prepared, historyExpanded) { prepared.displayPage(historyExpanded) }
+                val unifiedHistory = prepared.conversation.messages.isNotEmpty()
                 val readerLink: (String)->Unit={url->
                     if(unifiedHistory && url==UnifiedReaderDocument.TOGGLE_URL) {
                         val change={
@@ -1210,7 +1219,7 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
                         scroll.view?.retainFrameForHistoryChange(change)?:change()
                     } else onLink(url)
                 }
-                MailHtmlBody(readingSource,parsed.current.ifBlank{"В письме нет доступного текстового содержимого."},readingHistory,onInline,readerLink,scroll,zoomed=htmlZoomed,header=messageHeader,onZoomChanged={progress->
+                MailHtmlBody(page.message,page.displayText,page.history,onInline,readerLink,scroll,zoomed=htmlZoomed,header=messageHeader,onZoomChanged={progress->
                     // One zoom progress drives every chrome overlay, never the native viewport.
                     scroll.zoomProgress=progress
                     val zoomed=kotlin.math.abs(scroll.nativeScaleRatio-1f)>0.03f
@@ -1236,12 +1245,17 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
             val start=((track-bar)*horizontal.offset.toFloat()/(horizontal.range-horizontal.extent).coerceAtLeast(1)).coerceIn(0f,track-bar)
             drawRoundRect(Color.Gray.copy(alpha=0.65f),topLeft=Offset(start,0f),size=androidx.compose.ui.geometry.Size(bar,size.height),cornerRadius=androidx.compose.ui.geometry.CornerRadius(size.height/2))
         })
-        if (!zoomControls) ReaderActions(
+        if (!zoomControls) {
+            val reportAnchor by rememberUpdatedState(onNoticeAnchor)
+            DisposableEffect(Unit) { onDispose { reportAnchor(null) } }
+            ReaderActions(
             canReply = !FolderRules.sent(m), enabled = !busy, onReply = onReply, onForward = onForward,
             originalScale = originalHtmlScale, onToggleScale = toggleScale,
             imagesVisible = externalImageState.value, onToggleImages = toggleImages,
             modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { footerHeight = it.height }
-        )
+                .onGloballyPositioned { reportAnchor(it.boundsInRoot().top) }
+            )
+        }
         }
     }
     }

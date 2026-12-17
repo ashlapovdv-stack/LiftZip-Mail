@@ -1112,6 +1112,27 @@ class MailRepository internal constructor(private val context: Context, private 
         }
         if (clear) db.compact()
     }
+    /** Returns true only for an actual save. Do not remove any saved or queued revision. */
+    internal suspend fun closeDraft(draft: ComposeDraft, explicit: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        if (explicit || draft.shouldSaveOnExit()) {
+            saveDraft(draft)
+            return@withContext true
+        }
+        if (draft.responseKind == "reply") coordinator.data {
+            val row = db.message(draft.id) ?: return@data
+            if (row.localFolder == "drafts" && row.editRevision == 0L && row.sourceDraftId == null &&
+                row.responseKind == "reply" && row.responseTo == draft.responseTo && row.delivery.isEmpty() &&
+                row.forwarding != null && db.action(ActionKind.APPEND_DRAFT.name + ":" + row.id) == null) {
+                ForwardWorker.cancel(context, row.id)
+                db.removeMessage(row.id)
+                forwardProgress.update { it - row.id }
+                forwarded.remove(row.id)
+                refresh()
+            }
+        }
+        false
+    }
+
     suspend fun saveDraft(draft: ComposeDraft)=withContext(Dispatchers.IO) {
         coordinator.data {
             val account=db.accounts().find{it.id==draft.accountId}?:error("Выберите ящик отправителя.")
@@ -1155,13 +1176,15 @@ class MailRepository internal constructor(private val context: Context, private 
         coordinator.data {
             val accounts=db.accounts()
             val sender=accounts.find{it.id==senderId && it.enabled}?:error("Включите ящик отправителя в меню.")
-            val prefix=if(kind=="reply")"Re:" else "Fwd:"
             val draft=ComposeDraft(accountId=sender.id,to=if(kind=="reply")ReplyHeaders.recipient(source)else "",
-                subject=if(source.subject.startsWith(prefix,true))source.subject else "$prefix ${source.subject}",
+                subject=responseSubject(source.subject,kind),
                 quote=ComposeContent.quote(source,kind).copy(serverKey=accounts.find{it.id==source.accountId}?.let(AuthRules::serverKey).orEmpty()),forwarding=ForwardRules.plan(source,accounts.find{it.id==source.accountId},includeOrdinary=kind=="forward"),
                 responseTo=source.id,responseKind=kind)
-            db.putMessage(draft.toMessage(sender,"drafts"));refresh()
-            if(draft.forwarding!=null)ForwardWorker.enqueue(context,draft.id)
+            // Only the attachment worker needs a local row before the first save.
+            if (kind != "reply" || draft.forwarding != null) {
+                db.putMessage(draft.toMessage(sender,"drafts"));refresh()
+                if(draft.forwarding!=null)ForwardWorker.enqueue(context,draft.id)
+            }
             draft
         }
     }
