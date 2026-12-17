@@ -394,6 +394,10 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
         return scrollY-before
     }
     private fun movePage(pixels: Float)=scrollPage?.invoke(pixels)?:scrollContent(pixels.roundToInt()).toFloat()
+    internal fun stopPageFling() {
+        fling.abortAnimation()
+        removeCallbacks(animateFling)
+    }
     private fun track(event: MotionEvent) {
         // Layout moves the WebView while its header scrolls. Velocity must use screen coordinates.
         MotionEvent.obtain(event).also{copy->copy.offsetLocation(event.rawX-event.x,event.rawY-event.y);velocity?.addMovement(copy);copy.recycle()}
@@ -401,14 +405,14 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
     private fun setPinchGesture(active: Boolean) {
         if(pinchGestureActive==active)return
         pinchGestureActive=active
-        if(active){fling.abortAnimation();removeCallbacks(animateFling)}
+        if(active)stopPageFling()
         MailZoomDiagnostics.record {"pinchState active=$active"}
         pinchChanged(active)
     }
     fun setExternalPinchActive(active: Boolean) {
         if(externalPinchActive==active)return
         externalPinchActive=active
-        if(active){fling.abortAnimation();removeCallbacks(animateFling)}
+        if(active)stopPageFling()
         MailZoomDiagnostics.record {"externalPinchState active=$active"}
     }
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -433,7 +437,7 @@ class MailHtmlWebView(context: Context,private val image: (MailImageSource)->Mai
         if(!live)return false
         when(event.actionMasked) {
             MotionEvent.ACTION_DOWN->{
-                fling.abortAnimation();removeCallbacks(animateFling)
+                stopPageFling()
                 velocity?.recycle();velocity=VelocityTracker.obtain();track(event)
                 verticalDrag.reset()
                 sampleTime=event.eventTime;sampleY=event.rawY
@@ -625,7 +629,12 @@ internal fun readerBodyHeight(normal: Int): Int=normal
         if(prepared)document?.withReaderInset(headerHeight,bodyWidth,baseScale)?.withReaderCanvas(viewport,bodyWidth,baseScale) else doc
     }}
     LaunchedEffect(nativeCommit,web,ready,headerHeight,bodyWidth) {
-        if(nativeCommit>0)web?.afterVisualLayout{rendered=true}
+        if (nativeCommit > 0) web?.let { view ->
+            view.afterVisualLayout {
+                scroll?.documentHeight = (view.contentHeight * view.fittedScale()).roundToInt()
+                rendered = true
+            }
+        }
     }
     LaunchedEffect(rendered,geometryKey,intrinsicHeight,baseScale) {
         if(rendered && prepared)geometryKey?.let{ReaderDocuments.geometry.put(it,ReaderGeometryCache.Geometry(intrinsicHeight,baseScale))}
@@ -633,7 +642,8 @@ internal fun readerBodyHeight(normal: Int): Int=normal
     SideEffect{if(MailZoomDiagnostics.isEnabled)android.util.Log.i("MailReaderReady","compose document=${document!=null} ready=${ready!=null} header=$headerHeight width=$bodyWidth prepared=$prepared commit=$nativeCommit rendered=$rendered failed=$failed")}
     Column {
     Box(Modifier.fillMaxWidth().onSizeChanged{bodyWidth=it.width}) {
-        if(failed)Column(Modifier.padding(top=with(density){headerHeight.toDp()})) {
+        if(failed)Column(Modifier.onSizeChanged { scroll?.documentHeight = it.height }
+            .padding(top=with(density){headerHeight.toDp()})) {
             Text("Показываем текстовую версию письма",style=MaterialTheme.typography.labelMedium)
             // Rendering input may be a current-reply projection; fallback always owns the complete letter.
             message.body.ifBlank{"В письме нет доступного текстового содержимого."}.chunked(4000).forEach{Text(it,Modifier.fillMaxWidth().padding(bottom=6.dp))}

@@ -912,12 +912,12 @@ private val Paper=Color(0xFFF8F9F6)
             // With pinned tabs, use the vacated pencil slot instead of covering the last star.
             val topButtonInset = if (bottomVisible.value && !composeVisible) 64.dp + 16.dp else 148.dp
             Box(Modifier.fillMaxSize().padding(end=16.dp,bottom=safeBottom+topButtonInset),contentAlignment=Alignment.BottomEnd) {
-                AnimatedVisibility(visible=showTop && !selectionMode,enter=fadeIn(animationSpec=tween(180)),exit=fadeOut(animationSpec=tween(180))) {
-                    SmallFloatingActionButton(onClick={scope.launch {
+                ReturnToTopButton(showTop && !selectionMode, "Вернуться к началу списка") {
+                    scope.launch {
                         showPanels()
                         if(memory.list.firstVisibleItemIndex>8)memory.list.scrollToItem(8)
                         memory.list.animateScrollToItem(0)
-                    }},shape=CircleShape,modifier=Modifier.size(48.dp).semantics{contentDescription="Вернуться к началу списка"}) {Icon(Icons.Outlined.ArrowUpward,null)}
+                    }
                 }
             }
         },list={bottomPadding->
@@ -994,6 +994,15 @@ private fun folderIcon(folder: MailFolder)=when(folder){MailFolder.INBOX->Icons.
     }
 }
 internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis()-time<24*3600000L)"HH:mm" else "d MMM",Locale("ru")).format(Date(time))
+
+@Composable private fun ReturnToTopButton(visible: Boolean, label: String, onClick: () -> Unit) {
+    AnimatedVisibility(visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+        SmallFloatingActionButton(onClick = onClick, shape = CircleShape,
+            modifier = Modifier.size(48.dp).semantics { contentDescription = label }) {
+            Icon(Icons.Outlined.ArrowUpward, null)
+        }
+    }
+}
 
 @Composable internal fun ReaderScreen(m: MailItem,account: MailAccount?,busy: Boolean,ownAddresses: List<String>,attachmentBusy: Set<String>,onBack: ()->Unit,onStar: ()->Unit,onInline: suspend (Attachment)->OpenedAttachment,onLink: (String)->Unit,onDownload: (Attachment)->Unit,onOpenAttachment: (Attachment)->Unit,onOpenLocal: (OutgoingFile)->Unit,onReply: ()->Unit,onForward: ()->Unit,onSpam: (() -> Unit)?=null,onThumbnail: (suspend (Attachment)->OpenedAttachment)?=null,loadingError: String?=null,onRetryLoad: ()->Unit={},onSaveOriginal: (() -> Unit)?=null,onDelete: (() -> Unit)?=null) {
     val theme=MaterialTheme.colorScheme
@@ -1230,6 +1239,19 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
                         copyNotice.currentSnackbarData?.dismiss()
                         readerScope.launch { copyNotice.showSnackbar("Ссылка скопирована") }
                     })
+            }
+            // A stable slot after the text keeps the last line and the fixed actions clear.
+            if (scroll.longLetter) {
+                val gap = with(LocalDensity.current) { 16.dp.roundToPx() }
+                val atEnd by remember(outer, gap) { derivedStateOf {
+                    outer.canScrollBackward && outer.maxValue - outer.value <= gap
+                } }
+                Box(Modifier.fillMaxWidth().height(64.dp).padding(end = 16.dp, top = 12.dp, bottom = 4.dp),
+                    contentAlignment = Alignment.CenterEnd) {
+                    ReturnToTopButton(atEnd && !zoomControls && !pinchActive, "Вернуться к началу письма") {
+                        readerScope.launch { scroll.returnToTop() }
+                    }
+                }
             }
             // Reserve the measured bar at the end of the document. Hiding it while
             // pinching must not change native viewport constraints or move the anchor.

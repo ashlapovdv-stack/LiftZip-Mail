@@ -17,7 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-  LIFTZIP_BASELINE_RUN: '50061190010'
+  LIFTZIP_BASELINE_RUN: '50076528035'
 
 jobs:
   build:
@@ -154,12 +154,17 @@ jobs:
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderLinkDeviceTest,ru.liftzip.mail.ReaderCopyNoticeDeviceTest' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > reader-links-before.txt
             adb shell am instrument -w -e class 'ru.liftzip.mail.InboxSelectionDeviceTest#frostSelectionKeepsInboxActionsInOneRow' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > selection-before.txt
+            adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderDeviceTest#returnToTopFromLongHtml' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mail-end-before.txt
             adb shell am force-stop ru.liftzip.mail
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb shell run-as ru.liftzip.mail ls files/upgrade-probe > upgrade-check.txt
             adb shell dumpsys package ru.liftzip.mail | sed 's/^[[:space:]]*//' | grep -Fx "versionName=$(python3 -c 'import json; print(json.load(open("app/build/outputs/apk/debug/output-metadata.json"))["elements"][0]["versionName"])')" >> upgrade-check.txt
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am force-stop ru.liftzip.mail
+            adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderDeviceTest#returnToTopFromLongHtml,ru.liftzip.mail.ReaderDeviceTest#returnToTopKeepsPlainHistoryExpanded' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mail-end-check.txt
+            cat mail-end-check.txt
+            for image in mail-end-html mail-end-plain; do adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > $image.png; done
+            grep -Fx 'OK (2 tests)' mail-end-check.txt
             adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderDeviceTest#deepHistoryKeepsWidthInReceivedMail,ru.liftzip.mail.ReaderDeviceTest#deepHistoryKeepsWidthInSentMail,ru.liftzip.mail.ReaderDeviceTest#deepHistoryKeepsWidthInEditor' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > deep-check.txt
             cat deep-check.txt
             for image in deep-inbox deep-sent deep-editor deep-open; do adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > $image.png; done
@@ -222,6 +227,8 @@ jobs:
           name: device-test-reports
           path: |
             upgrade-check.txt
+            mail-end-before.txt
+            mail-end-check.txt
             deep-check.txt
             deep-*.png
             reply-check.txt

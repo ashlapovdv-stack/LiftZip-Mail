@@ -975,6 +975,69 @@ class ReaderDeviceTest {
         history.assertExpanded(false)
         assertEquals(0,matches(view,"Предыдущий текст"))
     }
+    @Test fun returnToTopFromLongHtml() {
+        val rows = (1..80).joinToString("") { "<p>Позиция $it. Комплект для монтажа</p>" }
+        val mail = message.copy(id = "return-html",
+            htmlBody = "<p>Добрый день!</p>$rows<p>Последняя строка письма</p>")
+        rule.setContent { MailTheme { reader(mail) } }
+        checkReturnToTop(loaded(), "html")
+    }
+
+    @Test fun returnToTopKeepsPlainHistoryExpanded() {
+        val quote = (1..120).joinToString("\n") { "> Строка переписки $it" }
+        val mail = message.copy(id = "return-plain", htmlBody = "",
+            body = "Спасибо!\n\nOn 7 Nov 2026, sender@example.com wrote:\n$quote")
+        rule.setContent {
+            CompositionLocalProvider(LocalMailLayout provides MailLayout.LABELS) { MailTheme { reader(mail) } }
+        }
+        val view = loaded()
+        val history = NativeHistoryControl(rule, "Предыдущие сообщения: 1")
+        rule.runOnIdle { requireNotNull(view.scrollPage).invoke(view.height.toFloat()) }
+        rule.onNodeWithContentDescription("Вернуться к началу письма").assertDoesNotExist()
+        changeHistory(view, history, true, ::tapPaintedHistoryCapsule)
+        checkReturnToTop(view, "plain")
+        history.assertExpanded(true)
+    }
+
+    private fun checkReturnToTop(view: MailHtmlWebView, format: String) {
+        val up = rule.onNodeWithContentDescription("Вернуться к началу письма")
+        val footer = rule.onNodeWithTag("reader-actions")
+        val header = rule.onNodeWithTag("reader-message-header")
+        val initialHeader = header.fetchSemanticsNode().boundsInRoot
+        val actions = footer.fetchSemanticsNode().boundsInRoot
+        up.assertDoesNotExist()
+        val generation = rule.runOnIdle {
+            requireNotNull(view.scrollPage).invoke(view.height * 1.5f)
+            assertTrue(view.canScrollVertically(1))
+            view.documentGeneration()
+        }
+        up.assertDoesNotExist()
+        rule.runOnIdle {
+            requireNotNull(view.scrollPage).invoke(view.height * 100f)
+            assertFalse(view.canScrollVertically(1))
+        }
+        up.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        val arrow = up.fetchSemanticsNode().boundsInRoot
+        val body = rule.onNodeWithTag("mail-native-window").fetchSemanticsNode().boundsInRoot
+        assertTrue("The arrow covers the last line", arrow.top >= body.bottom)
+        assertTrue("The arrow overlaps the actions", arrow.bottom < actions.top)
+        assertTrue(arrow.center.x > actions.center.x)
+        saveDeviceScreenshot(rule, "mail-end-$format")
+        up.performTouchInput { click() }
+        rule.waitUntil(5_000) { rule.onNodeWithContentDescription("Назад").isDisplayed() }
+        rule.waitForIdle()
+        up.assertDoesNotExist()
+        rule.onNodeWithText(message.subject).assertIsDisplayed()
+        assertEquals(initialHeader, header.fetchSemanticsNode().boundsInRoot)
+        assertEquals(actions, footer.fetchSemanticsNode().boundsInRoot)
+        rule.runOnIdle {
+            assertSame(view, webView())
+            assertEquals(generation, view.documentGeneration())
+            assertEquals(0, view.scrollY)
+            assertEquals(0, replies + forwards)
+        }
+    }
+
     @Test fun aHundredThousandCssPixelLetterFitsAndStillScrollsToTheReplyControls() {
         rule.setContent{MailTheme{reader()}}
         val view=loaded()

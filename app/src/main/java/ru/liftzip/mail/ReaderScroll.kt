@@ -1,5 +1,9 @@
 package ru.liftzip.mail
 
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateTo
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
@@ -27,6 +31,9 @@ class ReaderScroll(val outer: ScrollState) {
     var viewportTop=0
         set(value){val shift=field-value;windows.replaceAll{_,anchor->anchor+shift};field=value}
     var viewportHeight by mutableIntStateOf(0)
+    // The full letter at reading scale, before WebView is capped to one viewport.
+    var documentHeight by mutableIntStateOf(0)
+    val longLetter: Boolean get() = viewportHeight > 0 && documentHeight > 2L * viewportHeight
     var view: MailHtmlWebView?=null
     var horizontal by mutableStateOf(HorizontalScrollMetrics())
     private val windows=LinkedHashMap<MailHtmlWebView,Int>()
@@ -61,6 +68,22 @@ class ReaderScroll(val outer: ScrollState) {
         val consumed=pixels-left
         toolbar.scroll(consumed)
         return consumed
+    }
+    // The reader has one native document (including expanded history) and a Compose tail.
+    // Stop both flings and animate just the last screen, even for very long threads.
+    suspend fun returnToTop() = outer.scroll(MutatePriority.UserInput) {
+        val body = view
+        if (pinchActive || body?.interactionEnabled == false) return@scroll
+        body?.stopPageFling()
+        fun position() = outer.value + (body?.scrollY ?: 0)
+        val start = minOf(position(), viewportHeight)
+        AnimationState(initialValue = start.toFloat()).animateTo(0f, tween(240)) {
+            if (pinchActive || view !== body || body?.ownsTouchStream == true || body?.interactionEnabled == false) {
+                cancelAnimation()
+            } else {
+                this@ReaderScroll.scroll((value.roundToInt() - position()).toFloat())
+            }
+        }
     }
     fun attach(body: MailHtmlWebView,primary: Boolean=true){if(primary)view=body;windows[body]=0;body.scrollPage={scroll(it)}}
     fun detach(body: MailHtmlWebView){if(view===body)view=null;windows.remove(body);body.scrollPage=null}
