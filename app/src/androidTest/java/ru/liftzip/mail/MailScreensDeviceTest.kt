@@ -194,7 +194,7 @@ class MailScreensDeviceTest {
     }
 }
 
-internal fun saveDeviceScreenshot(rule: androidx.compose.ui.test.junit4.ComposeContentTestRule,name: String) {
+internal fun saveDeviceScreenshot(rule: androidx.compose.ui.test.junit4.ComposeTestRule,name: String) {
     saveDeviceBitmap(rule.onRoot().captureToImage().asAndroidBitmap(),name)
 }
 internal fun saveDeviceBitmap(bitmap: Bitmap,name: String) {

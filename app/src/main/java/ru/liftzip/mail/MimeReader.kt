@@ -83,11 +83,11 @@ class MimeReader(private val checkCancelled: ()->Unit={},private val archiveText
         if(depth!=0 || decoded.composer==null)return decoded
         val editor=decoded.composer
         val draft=ComposeDraft(id=part.getHeader("X-LiftZip-Draft-ID")?.firstOrNull().orEmpty(),accountId="",body=editor.text,quote=editor.quote,quoteIncluded=editor.quoteIncluded,bodyHtml=editor.bodyHtml)
-        val projection=ComposeContent.plain(draft)
         fun normalized(text: String)=text.replace("\r\n","\n").replace('\r','\n').trimEnd('\n')
         // The stored author text also represents the projection from older editor versions.
-        val plainMatches=normalized(projection)==normalized(decoded.text) ||
-            (editor.bodyHtml!=null && normalized(ComposeContent.plain(draft.copy(bodyHtml=null)))==normalized(decoded.text))
+        val actualPlain = normalized(decoded.text)
+        fun plainMatches(legacy: Boolean) = normalized(ComposeContent.plain(draft, legacy)) == actualPlain ||
+            (editor.bodyHtml != null && normalized(ComposeContent.plain(draft.copy(bodyHtml=null), legacy)) == actualPlain)
         // A different client may edit the visible draft without updating our metadata.
         // Keep that complete visible body instead of resurrecting a stale editor snapshot.
         fun actual(name: String)=part.getHeader(name)?.joinToString(" ").orEmpty()
@@ -98,12 +98,14 @@ class MimeReader(private val checkCancelled: ()->Unit={},private val archiveText
         val subjectMatches=editor.subject==null || editor.subject==subject
         fun visibleHtml(html: String)=ComposeContent.safeQuoteHtml(html)
         val actualHtml=visibleHtml(decoded.html)
-        // Existing server drafts used a separate attribution before the quote. Validate
-        // that exact older layout as well, so their structured editor state is recoverable.
-        val htmlMatches=visibleHtml(ComposeContent.render(draft).html)==actualHtml ||
-            (draft.quoteIncluded && draft.quote?.kind=="reply" &&
-                visibleHtml(ComposeContent.render(draft,legacyReplyLayout=true).html)==actualHtml)
-        return if(plainMatches && htmlMatches && recipientsMatch && subjectMatches)decoded else decoded.copy(composer=null)
+        // Validate both alternatives against the same generation. Old server drafts
+        // used English attribution, and some put it before the outer blockquote.
+        val reply = draft.quoteIncluded && draft.quote?.kind == "reply"
+        fun bodyMatches(legacy: Boolean) = plainMatches(legacy) &&
+            (visibleHtml(ComposeContent.render(draft, legacyReplyLayout = false, legacy = legacy).html) == actualHtml ||
+                (reply && visibleHtml(ComposeContent.render(draft, legacyReplyLayout = true, legacy = legacy).html) == actualHtml))
+        return if (recipientsMatch && subjectMatches && (bodyMatches(false) || (reply && bodyMatches(true)))) decoded
+            else decoded.copy(composer=null)
     }
 
 }

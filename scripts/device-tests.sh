@@ -5,7 +5,9 @@ device_test_status=0
 adb logcat -T 1 -v brief -s ArchiveUiTiming:I '*:S' > history-ui-timing.txt &
 log_pid=$!
 trap 'kill "$log_pid" 2>/dev/null || true' EXIT
-timeout --kill-after=15s 15m bash ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.timeout_msec=120000 || device_test_status=$?
+# The 189-test run on build 104 hit the suite cap while still completing reader
+# gestures. Leave room for all classes without changing any individual test limit.
+timeout --kill-after=15s 21m bash ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.timeout_msec=120000 || device_test_status=$?
 if [ "$device_test_status" -ne 0 ]; then
     # Preserve the first failure's real diagnostics, not just the Gradle summary.
     # Renderer-crash tests can affect subsequent instrumentation cases; keep the

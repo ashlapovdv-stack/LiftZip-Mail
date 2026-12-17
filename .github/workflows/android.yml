@@ -17,7 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-  LIFTZIP_BASELINE_RUN: '49797884124'
+  LIFTZIP_BASELINE_RUN: '49809078793'
 
 jobs:
   build:
@@ -160,6 +160,10 @@ jobs:
             adb shell dumpsys package ru.liftzip.mail | sed 's/^[[:space:]]*//' | grep -Fx "versionName=$(python3 -c 'import json; print(json.load(open("app/build/outputs/apk/debug/output-metadata.json"))["elements"][0]["versionName"])')" >> upgrade-check.txt
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am force-stop ru.liftzip.mail
+            adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderDeviceTest#replyEditorOpensNestedHtmlInPlace,ru.liftzip.mail.ReaderDeviceTest#replyEditorOpensNestedPlainInPlace,ru.liftzip.mail.ComposeDeviceTest#quoteStaysSeparateAndCanBeExcludedWithoutChangingSource,ru.liftzip.mail.ComposeDeviceTest#missingInlineResourcesBlockSendOnlyWhileTheirQuoteIsIncluded,ru.liftzip.mail.ReplyExitDeviceTest' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > reply-check.txt
+            cat reply-check.txt
+            for image in reply-folded reply-expanded reply-notice; do adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > $image.png; done
+            grep -Fx 'OK (5 tests)' reply-check.txt
             adb shell am instrument -w -e class 'ru.liftzip.mail.MailLayoutDeviceTest,ru.liftzip.mail.InboxRowAppearanceDeviceTest,ru.liftzip.mail.MessageFlowDeviceTest#readerUsesWhiteBackgroundAndDirectActionsStayFixed,ru.liftzip.mail.AppearanceDeviceTest#appearanceChoicePersistsAndLeavesOtherSettingsUnchanged,ru.liftzip.mail.ReaderDeviceTest#zoomingHtmlHidesAllChromeWithoutReplacingTheWebView' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mail-layout-check.txt
             cat mail-layout-check.txt
             for image in mail-layout-settings mail-list-date mail-list-labels mail-list-forest mail-list-scrolled mail-reader-date mail-reader-labels; do adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > $image.png; done
@@ -214,6 +218,8 @@ jobs:
           name: device-test-reports
           path: |
             upgrade-check.txt
+            reply-check.txt
+            reply-*.png
             mail-layout-check.txt
             mail-*.png
             reader-links-before.txt

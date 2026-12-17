@@ -2,6 +2,9 @@ package ru.liftzip.mail
 
 import java.io.Serializable
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 import org.jsoup.Jsoup
@@ -16,7 +19,14 @@ data class QuotedSource(
     val plain: String,val html: String,val headers: MessageHeaders?,val kind: String="reply",val senderEmail: String="",val serverKey: String=""
 ): Serializable {
     fun sourceMessage()=MailItem(messageId,accountId,uid,validity,folder,sender=sender,senderEmail=senderEmail,recipients=recipients,subject=subject,body=plain,date=date,htmlBody=html,headers=headers)
-    fun attribution(): String {
+    fun attribution(legacy: Boolean = false): String {
+        if (kind == "reply" && !legacy) {
+            val withAddress = '@' in sender
+            val pattern = if (withAddress) "EEEE, d MMMM yyyy 'г. в' HH:mm xxx" else "d MMMM yyyy 'г.' HH:mm xxx"
+            val dateText = Instant.ofEpochMilli(date).atZone(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern(pattern, Locale.forLanguageTag("ru-RU")))
+            return if (withAddress) "$dateText от $sender:" else "$dateText $sender писал(а):"
+        }
         val whenSent=SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss Z",Locale.US).format(Date(date))
         return if(kind=="forward")"---------- Forwarded Message ----------\nFrom: $sender\nDate: $whenSent\nSubject: $subject\nTo: $recipients"
             else "On $whenSent, $sender wrote:"
@@ -32,15 +42,15 @@ object ComposeContent {
     fun quote(m: MailItem,kind: String)=QuotedSource(m.accountId,m.id,m.uid,m.validity,m.remoteFolder,
         listOf(m.sender.takeIf{it.isNotBlank()},m.senderEmail.takeIf{it.isNotBlank()}?.let{"<$it>"}).filterNotNull().joinToString(" "),
         m.recipients,m.subject,m.date,m.body.ifBlank{HtmlMail.text(m.htmlBody)},m.htmlBody,m.headers?:if(m.uid<=0)MessageHeaders(messageId=m.internetMessageId)else null,kind,m.senderEmail)
-    fun plain(d: ComposeDraft): String {
+    fun plain(d: ComposeDraft, legacy: Boolean = false): String {
         val quote=d.quote?.takeIf{d.quoteIncluded}
         val author=d.bodyHtml?.let(ComposerHtml::plain)?:d.body
-        return if(quote==null)author else if(quote.kind=="draft")listOf(author,quote.plain).filter{it.isNotBlank()}.joinToString("\n\n") else listOf(author,quote.attribution(),quote.plain.lineSequence().joinToString("\n"){"> $it"}).filter{it.isNotBlank()}.joinToString("\n\n")
+        return if(quote==null)author else if(quote.kind=="draft")listOf(author,quote.plain).filter{it.isNotBlank()}.joinToString("\n\n") else listOf(author,quote.attribution(legacy),quote.plain.lineSequence().joinToString("\n"){"> $it"}).filter{it.isNotBlank()}.joinToString("\n\n")
     }
     fun render(d: ComposeDraft): ComposedBody = render(d,legacyReplyLayout=false)
-    internal fun render(d: ComposeDraft,legacyReplyLayout: Boolean): ComposedBody {
+    internal fun render(d: ComposeDraft,legacyReplyLayout: Boolean, legacy: Boolean = false): ComposedBody {
         val quote=d.quote?.takeIf{d.quoteIncluded}
-        val plain=plain(d)
+        val plain=plain(d, legacy)
         val doc=Jsoup.parseBodyFragment("")
         doc.outputSettings().prettyPrint(false)
         doc.body().appendElement("div").attr("data-liftzip-author","1").html(d.bodyHtml?.let(ComposerHtml::clean)?:escaped(d.body).replace("\n","<br>"))
@@ -48,9 +58,10 @@ object ComposeContent {
         if(quote!=null) {
             val block=if(quote.kind=="draft")doc.body().appendElement("div") else {
                 val contained=quote.kind=="reply" && !legacyReplyLayout
-                val header=Element("div").attr("class","gmail_attr").html(escaped(quote.attribution()).replace("\n","<br>"))
+                val header=Element("div").attr("class","gmail_attr").html(escaped(quote.attribution(legacy)).replace("\n","<br>"))
                 if(!contained)doc.body().appendChild(header)
-                doc.body().appendElement("blockquote").attr("class","gmail_quote").attr("type","cite").attr("style","border-left:2px solid #a58ac7;margin:8px 0 8px 8px;padding-left:10px")
+                val line = if (quote.kind == "reply" && !legacy) "#0077ff" else "#a58ac7"
+                doc.body().appendElement("blockquote").attr("class","gmail_quote").attr("type","cite").attr("style","border-left:2px solid $line;margin:8px 0 8px 8px;padding-left:10px")
                     .also{if(contained)it.appendChild(header)}
             }
             block.append(if(quote.html.isNotBlank())safeQuoteHtml(quote.html)else escaped(quote.plain).replace("\n","<br>"))

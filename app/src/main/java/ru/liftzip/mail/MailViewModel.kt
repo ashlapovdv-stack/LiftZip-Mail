@@ -31,6 +31,7 @@ data class UiState(val loaded: Boolean=false,val accounts: List<MailAccount> = e
 private data class UnreadScope(val enabled: Boolean=false,val accountId: String?=null)
 
 class MailViewModel(app: Application): AndroidViewModel(app) {
+    internal val requestedMessage = MutableStateFlow<NotificationOpenRequest?>(null)
     internal val requestedDraft = MutableStateFlow<android.content.Intent?>(null)
     private val mailApp=app as MailApplication
     private val repo=mailApp.repository
@@ -169,7 +170,7 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
     suspend fun preserveDraft(draft: ComposeDraft): Boolean {
         if (mutable.value.busy) return false
         return try {
-            repo.saveDraft(draft)
+            repo.closeDraft(draft)
             true
         } catch (e: CancellationException) {
             throw e
@@ -333,7 +334,10 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
         notice((listOf(message)+result.errors).joinToString("\n"),error=result.errors.isNotEmpty())
     }
     fun setDefaultAccount(id: String?)=work{repo.setDefaultAccount(id);notice("Ящик отправителя по умолчанию сохранён")}
-    fun reply(message: MailItem,onReady: (ComposeDraft)->Unit)=work{onReady(repo.reply(message))}
+    fun reply(message: MailItem,onReady: (ComposeDraft)->Boolean)=work{
+        val draft = repo.reply(message)
+        if (!onReady(draft)) repo.closeDraft(draft)
+    }
     fun forward(message: MailItem,senderId: String,onReady: (ComposeDraft)->Unit)=work{onReady(repo.forward(message,senderId))}
     fun retryForward(id: String){viewModelScope.launch{try{repo.retryForward(id)}catch(e: CancellationException){throw e}catch(e: Exception){notice(friendlyError(e),error=true)}}}
     fun removeForwardFile(id: String,key: String){viewModelScope.launch{try{repo.removeForwardFile(id,key)}catch(e: CancellationException){throw e}catch(e: Exception){notice(friendlyError(e),error=true)}}}
@@ -348,9 +352,10 @@ class MailViewModel(app: Application): AndroidViewModel(app) {
     fun star(m: MailItem){
         viewModelScope.launch { try{repo.changeFlags(m,starred=!m.starred)}catch(e: CancellationException){throw e}catch(e: Exception){notice(friendlyError(e),error=true)} }
     }
-    fun saveDraft(draft: ComposeDraft,onDone: ()->Unit)=work{
-        repo.saveDraft(draft)
-        onDone();notice("Черновик сохранён")
+    fun saveDraft(draft: ComposeDraft,explicit: Boolean=false,onDone: ()->Unit)=work{
+        val saved=repo.closeDraft(draft,explicit)
+        onDone()
+        if(saved)notice("Черновик сохранён")
     }
     fun deleteDraft(id: String,onDone: ()->Unit)=work{
         repo.deleteDraft(id)

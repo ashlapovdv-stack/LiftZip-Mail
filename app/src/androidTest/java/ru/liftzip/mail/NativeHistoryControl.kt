@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
@@ -143,43 +144,67 @@ internal class NativeHistoryControl(
         node()!!.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
         rule.waitForIdle()
     }
-    /** Sample the real on-screen button only after Chromium has presented the requested viewport.
-     * Read-only: this must never move the document back after a gesture. */
-    fun settledVisibleScreenTop(view: MailHtmlWebView): Float {
-        val presented=java.util.concurrent.atomic.AtomicBoolean(false)
-        rule.runOnUiThread { view.afterVisualLayout { presented.set(true) } }
-        var previous: Pair<Int,Int>?=null
-        var stableSince=0L
-        var lastBounds=Rect()
-        var viewport=Rect()
-        var scrollY=0
-        val timeout=15_000L
-        try {
-            rule.waitUntil(timeout) {
-                if(!presented.get())return@waitUntil false
-                val button=node()
-                lastBounds=Rect().also { button?.getBoundsInScreen(it) }
-                rule.runOnUiThread {
-                    viewport=Rect()
-                    if(view.getGlobalVisibleRect(viewport)) {
-                        val rootOrigin=IntArray(2)
-                        view.rootView.getLocationOnScreen(rootOrigin)
-                        viewport.offset(rootOrigin[0],rootOrigin[1])
-                    }
-                    scrollY=view.scrollY
+    /** Measure actual paint in the long-letter fixture. Chromium can omit the virtual
+     * node after a jump of 100,000 CSS pixels. Never use find or scroll to restore it.
+     * The only solid #e6e6e6 shape in the left of the body is the history capsule. */
+    private fun paintedBounds(viewport: Rect, density: Float): Rect {
+        val root = rule.onRoot()
+        val origin = root.fetchSemanticsNode().boundsInWindow
+        val image = root.captureToImage().asAndroidBitmap()
+        val clip = Rect(viewport).apply { offset(-origin.left.toInt(), -origin.top.toInt()) }
+        if (!clip.intersect(0, 0, image.width / 3, image.height)) return Rect()
+        val row = IntArray(clip.width())
+        val bounds = Rect()
+        for (y in clip.top until clip.bottom) {
+            image.getPixels(row, 0, row.size, clip.left, y, row.size, 1)
+            var first = row.size
+            var last = -1
+            var solid = 0
+            for (x in row.indices) {
+                val color = row[x]
+                if (color == 0xffe6e6e6.toInt() || color == 0xffe5e5e5.toInt() || color == 0xffe7e7e7.toInt()) {
+                    if (first == row.size) first = x
+                    last = x
+                    solid++
                 }
-                val visible=button?.isVisibleToUser==true && !lastBounds.isEmpty &&
-                    viewport.contains(lastBounds.centerX(),lastBounds.centerY())
-                val observed=if(visible)scrollY to lastBounds.top else null
-                val now=SystemClock.uptimeMillis()
-                if(observed!=previous){previous=observed;stableSince=now}
-                // Accessibility and WebView scroll snapshots arrive on different frames.
-                observed!=null && now-stableSince>=100L
             }
-        } catch(e: androidx.compose.ui.test.ComposeTimeoutException) {
-            throw AssertionError("History button did not settle on screen; button=$lastBounds viewport=$viewport scrollY=$scrollY",e)
+            // Require a filled area, not grey letter edges or a horizontal divider.
+            if (solid >= 12f * density) bounds.union(clip.left + first, y, clip.left + last + 1, y + 1)
+            else if (!bounds.isEmpty) {
+                if (bounds.height() >= 12f * density) break
+                bounds.setEmpty()
+            }
         }
-        return lastBounds.top.toFloat()
+        return if (bounds.height() >= 12f * density && bounds.width() >= 28f * density) bounds else Rect()
+    }
+
+    fun settledPaintedBounds(view: MailHtmlWebView): Rect {
+        val presented = java.util.concurrent.atomic.AtomicBoolean(false)
+        rule.runOnUiThread { view.afterVisualLayout { presented.set(true) } }
+        var previous: Pair<Int, Int>? = null
+        var stableSince = 0L
+        var bounds = Rect()
+        val viewport = Rect()
+        var scrollY = 0
+        try {
+            rule.waitUntil(15_000) {
+                if (!presented.get()) return@waitUntil false
+                rule.runOnUiThread {
+                    if (!view.getGlobalVisibleRect(viewport)) viewport.setEmpty()
+                    scrollY = view.scrollY
+                }
+                bounds = paintedBounds(viewport, view.resources.displayMetrics.density)
+                val observed = if (bounds.isEmpty) null else scrollY to bounds.top
+                val now = SystemClock.uptimeMillis()
+                if (observed != previous) { previous = observed; stableSince = now }
+                observed != null && now - stableSince >= 100L
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Painted history button did not settle: $bounds viewport=$viewport scrollY=$scrollY", e)
+        }
+        val virtual = Rect().also { node()?.getBoundsInScreen(it) }
+        android.util.Log.i("MailHistoryTest", "painted=$bounds accessibility=$virtual scrollY=$scrollY")
+        return bounds
     }
     fun performClick()=apply {
         assertIsDisplayed()

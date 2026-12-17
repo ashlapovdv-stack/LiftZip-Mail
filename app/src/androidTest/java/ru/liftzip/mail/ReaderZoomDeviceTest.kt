@@ -451,24 +451,36 @@ class ReaderZoomDeviceTest {
         val view=loaded()
         rule.waitUntil(15_000){rule.onAllNodesWithText("Подготавливаем письмо…").fetchSemanticsNodes().isEmpty()}
         val history=NativeHistoryControl(rule,"Предыдущие сообщения: 1")
-        // The link is the last element after a 100,000 CSS-pixel spacer. Put the underlying
-        // scroll view at the physical end directly, so no implicit accessibility scroll can
-        // move the reference point during the first pinch.
+        // The link follows a 100,000 CSS-pixel spacer. Reach the end through the reader:
+        // the WebView alone cannot scroll through the Compose inset under the action bar.
+        // Do this only once, before measuring the first frame.
         rule.waitUntil(15_000) {
             var longPage=false
             rule.runOnUiThread { longPage=view.progress==100 && view.interactionEnabled && view.contentHeight*view.scale>view.height*2 }
             longPage
         }
-        rule.runOnUiThread { view.scrollContent(Int.MAX_VALUE) }
-        val original=history.settledVisibleScreenTop(view)
+        rule.runOnIdle {
+            val scroll = checkNotNull(view.scrollPage)
+            scroll(view.contentHeight * view.scale + view.height)
+        }
+        history.assertExpanded(false)
+        var button = history.settledPaintedBounds(view)
+        val footer = rule.onNodeWithTag("reader-actions").fetchSemanticsNode().boundsInRoot
+        assertTrue("History $button overlaps actions $footer", button.bottom < footer.top)
+        val original = button.top.toFloat()
         val density=view.resources.displayMetrics.density
         repeat(10) {cycle->
             val focus=center()
             continuousOutAndBack(focus,48f*density,150f*density,steps=10)
             rule.waitForIdle()
-            assertEquals("History drifted after real pinch cycle $cycle",original,history.settledVisibleScreenTop(view),8f*density)
+            button = history.settledPaintedBounds(view)
+            assertEquals("History drifted after real pinch cycle $cycle",original,button.top.toFloat(),8f*density)
             rule.runOnIdle{assertSame(view,webView())}
         }
+        // Verify that the measured shape is the live control at this exact position.
+        rule.onRoot().performTouchInput { click(Offset(button.exactCenterX(), button.exactCenterY())) }
+        history.assertExpanded(true)
+        rule.runOnIdle { assertSame(view, webView()) }
     }
     @Test fun shrinkingOriginalHtmlThenResetKeepsPaintedLetterVisible() {
         val wide=message.copy(id="painted-original-reset",subject="Видимое содержимое после сброса",
