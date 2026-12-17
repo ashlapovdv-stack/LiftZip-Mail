@@ -9,6 +9,7 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
@@ -115,6 +116,37 @@ class ReaderDeviceTest {
     @Test fun deepHistoryKeepsWidthInSentMail() = deepHistory("sent")
     @Test fun deepHistoryKeepsWidthInEditor() = deepHistory("editor")
 
+    // Chromium can omit virtual nodes after a jump to the end of the thread.
+    // Measure the actual signature label (the only #1769c2 in this fixture)
+    // and tap the painted text, including after WebView has laid it out again.
+    private fun signatureTarget(view: MailHtmlWebView): Offset {
+        val frame = java.util.concurrent.atomic.AtomicBoolean()
+        rule.runOnUiThread { view.afterVisualLayout { frame.set(true) } }
+        var target: Offset? = null
+        rule.waitUntil(15_000) {
+            if (!frame.get()) return@waitUntil false
+            val image = rule.onRoot().captureToImage().asAndroidBitmap()
+            val row = IntArray(image.width)
+            val bounds = android.graphics.Rect()
+            var ink = 0
+            for (y in image.height / 8 until image.height) {
+                image.getPixels(row, 0, row.size, 0, y, row.size, 1)
+                for (x in row.indices) if (row[x] == 0xff1769c2.toInt()) {
+                    bounds.union(x, y, x + 1, y + 1)
+                    ink++
+                }
+            }
+            if (ink < 40 || bounds.width() < image.width / 9 ||
+                bounds.height() !in 5..(image.height / 20)) return@waitUntil false
+            assertTrue("Quote starts at ${bounds.left} px on a ${image.width} px screen", bounds.left < image.width / 4f)
+            val center = Offset(bounds.exactCenterX(), bounds.exactCenterY())
+            val settled = center == target
+            target = center
+            settled
+        }
+        return checkNotNull(target)
+    }
+
     private fun deepHistory(mode: String) {
         val signature = "<div>-- </div><div>Служба доставки</div><div>Тел. +7 000 111-22-33</div>" +
             "<div><a href='mailto:info@example.org'>info@example.org</a></div>"
@@ -146,15 +178,13 @@ class ReaderDeviceTest {
             assertFalse(view.settings.javaScriptEnabled)
             assertFalse(view.canScrollHorizontally(1))
         }
-        val button = NativeHistoryControl(rule, "Показать подпись")
-        button.assertIsDisplayed()
-        val left = button.fetchSemanticsNode().boundsInRoot.left
-        assertTrue("Quote starts at $left px on a ${view.width} px screen", left < view.width / 4f)
+        rule.waitForIdle()
         saveDeviceScreenshot(rule, "deep-$mode")
-        fun toggle(control: NativeHistoryControl, count: Int) {
+        fun toggle(count: Int) {
+            val control = signatureTarget(view)
             var revision = 0L
             rule.runOnIdle { revision = view.documentGeneration() }
-            control.performClick()
+            rule.onRoot().performTouchInput { click(control) }
             rule.waitUntil(20_000) {
                 var ready = false
                 rule.runOnUiThread { ready = view.documentGeneration() > revision && view.interactionEnabled && view.progress == 100 }
@@ -163,12 +193,13 @@ class ReaderDeviceTest {
             assertEquals(count, matches(view, "Служба доставки"))
             assertSame(view, unifiedHistoryView())
         }
-        toggle(button, 2)
+        toggle(2)
+        assertEquals(1, matches(view, "Скрыть подпись"))
         rule.runOnIdle { checkNotNull(view.scrollPage).invoke(view.contentHeight * view.scale + view.height) }
-        val hide = NativeHistoryControl(rule, "Скрыть подпись")
-        hide.assertIsDisplayed()
+        rule.waitForIdle()
         if (mode == "inbox") saveDeviceScreenshot(rule, "deep-open")
-        toggle(hide, 1)
+        toggle(1)
+        assertEquals(1, matches(view, "Показать подпись"))
         assertEquals(1, matches(view, "Документы к заказу"))
     }
 

@@ -84,7 +84,10 @@ internal object CompactQuotes {
                 val indent = !grouped && depth <= 2
                 val border = if (indent) BLUE else "0"
                 val pad = if (indent) "8px" else "0"
-                val gap = if (!grouped && node.firstElementChild() !in headers) "8px" else "0"
+                val first = node.firstElementChild()
+                val hasTitle = first in headers || node.previousElementSibling() in headers
+                val container = first in blocks && node.ownText().isBlank()
+                val gap = if (!grouped && !hasTitle && !container) "8px" else "0"
                 decorate(node, spacing, "margin:0!important;margin-top:$gap!important;margin-left:0!important;" +
                     "padding:0!important;padding-left:$pad!important;border-left:$border!important;" +
                     "border-right:0!important;text-indent:0!important;overflow-wrap:anywhere!important")

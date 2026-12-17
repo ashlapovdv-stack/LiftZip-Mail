@@ -102,4 +102,38 @@ class DeepQuoteTest {
         assertTrue(HtmlMail.visibleText(collapsed.html()).contains("Старое сообщение"))
         assertEquals(1, collapsed.select("a").count { it.text()=="Каталог" })
     }
+
+    @Test fun cachedEditorAndReaderHaveIndependentIndentsAndSignatureButtons() {
+        val html = "<div>Новое</div>$signature<blockquote>Предыдущее$signature" +
+            "<blockquote>Раннее$signature<a href='$url'>После подписи</a></blockquote></blockquote>"
+        val cache = ReaderDocumentCache()
+        val key = ReaderDocumentCache.Key("a:m",html,"",emptyList(),HtmlMail.noHistory(html),false,"#111","#fff")
+        fun visible(doc: MailHtmlDocument) = Jsoup.parse(doc.html)
+        val reader = cache.prepare(key)
+        val editor = cache.prepare(key.copy(outerQuote=true))
+        val expanded = cache.prepare(key.copy(openSignatures=setOf(1)))
+        assertEquals(2,visible(reader).select("blockquote").count{it.attr("style").contains("#0077ff")})
+        assertEquals(1,visible(editor).select("blockquote").count{it.attr("style").contains("#0077ff")})
+        assertEquals(2,reader.signatureCount)
+        assertEquals(1,visible(editor).select("a[href^=mailto]").size)
+        assertEquals(2,visible(expanded).select("a[href^=mailto]").size)
+        assertTrue(visible(reader).text().contains("После подписи"))
+        assertEquals(url,visible(reader).select("a").single{it.text()=="После подписи"}.attr("href"))
+        assertEquals("Показать подпись",visible(expanded).select("a[role=button]").first()!!.text())
+        assertEquals("Скрыть подпись",visible(expanded).select("a[role=button]").last()!!.text())
+        assertSame(reader,cache.prepare(key))
+    }
+
+    @Test fun plainLayersStayInOrderAndRenderingTwiceDoesNotAccumulateStyles() {
+        val original="Новое письмо\n" + (1..18).joinToString("\n") { "> ".repeat(it)+"Номер $it." } +
+            "\n" + "> ".repeat(18)+"https://example.org/items?ref=42"
+        val html=CompactQuotes.fromText(original)
+        val first=page(html)
+        assertEquals(18,first.select("blockquote").size)
+        assertEquals(2,first.select("blockquote").count{it.attr("style").contains("#0077ff")})
+        assertEquals("https://example.org/items?ref=42",first.selectFirst("a")!!.attr("href"))
+        assertEquals(1,Regex("Номер 18[.]").findAll(first.text()).count())
+        val second=page(first.body().html())
+        assertEquals(first.select("blockquote").map{it.attr("style")},second.select("blockquote").map{it.attr("style")})
+    }
 }

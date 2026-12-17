@@ -24,6 +24,13 @@ internal object RepeatedSignatures {
         return current
     }
 
+    private fun signature(copy: Element): Signature {
+        val text = copy.text().replace('\u00a0',' ').trim()
+        return Signature(text, copy.select("[href],img[src]").map {
+            it.attr("href")+"|"+it.attr("src")+"|"+it.attr("alt")
+        })
+    }
+
     fun fold(body: Element, stops: Set<Element>, expanded: Set<Int>): Int {
         val explicit = body.getAllElements().filterTo(linkedSetOf()) { el ->
             el.hasAttr("class") && el.classNames().any { it.lowercase() in classes }
@@ -50,6 +57,7 @@ internal object RepeatedSignatures {
         }
         // Process in document order, not by hierarchy. The newest visible copy wins.
         val seen = mutableSetOf<Signature>()
+        val sizes = mutableSetOf<Int>()
         val used = mutableSetOf<Node>()
         var count=0
         for (start in body.nodeStream(Node::class.java).filter { it in candidates }.toArray().filterIsInstance<Node>()) {
@@ -65,15 +73,27 @@ internal object RepeatedSignatures {
                 current=current.nextSibling()
             }
             if (nodes.isEmpty() || nodes.size>=120) continue
+            // A postscript or link may follow the signature with no enclosing div.
+            // Match only a complete previously seen signature at a node boundary,
+            // leaving every additional node in place even in the collapsed view.
             val copy = Element("div")
-            nodes.forEach { copy.appendChild(it.clone()) }
-            if (copy.select("table,pre,code,blockquote,section").isNotEmpty() && (start as? Element) !in explicit) continue
-            val text = copy.text().replace('\u00a0',' ').trim()
-            if (text.isBlank() || text.length>1800 || text=="--" || (nodes.size==1 && start is TextNode)) continue
-            if (start in decorative && !contacts.containsMatchIn(text)) continue
-            val key = Signature(text, copy.select("[href],img[src]").map { it.attr("href")+"|"+it.attr("src")+"|"+it.attr("alt") })
-            used.addAll(nodes)
-            if (!seen.add(key)) {
+            var matched = 0
+            for ((i, node) in nodes.withIndex()) {
+                copy.appendChild(node.clone())
+                if ((i+1 in sizes || i == nodes.lastIndex) && signature(copy) in seen) matched = i+1
+            }
+            if (matched == 0) {
+                if (copy.select("table,pre,code,blockquote,section").isNotEmpty() && (start as? Element) !in explicit) continue
+                val key = signature(copy)
+                val text = key.text
+                if (text.isBlank() || text.length>1800 || text=="--" || (nodes.size==1 && start is TextNode)) continue
+                if (start in decorative && !contacts.containsMatchIn(text)) continue
+                seen.add(key)
+                sizes.add(nodes.size)
+                used.addAll(nodes)
+            } else {
+                val repeated=nodes.take(matched)
+                used.addAll(repeated)
                 val index=count++
                 val open = index in expanded
                 val label = if (open) "Скрыть подпись" else "Показать подпись"
@@ -83,7 +103,7 @@ internal object RepeatedSignatures {
                         "color:#1769c2!important;font:14px/1.5 sans-serif!important;text-decoration:none!important")
                     .text(label)
                 start.before(control)
-                if (!open) nodes.forEach { it.remove() }
+                if (!open) repeated.forEach { it.remove() }
             }
         }
         return count
