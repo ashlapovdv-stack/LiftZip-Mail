@@ -1246,21 +1246,10 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
                         readerScope.launch { copyNotice.showSnackbar("Ссылка скопирована") }
                     })
             }
-            // A stable slot after the text keeps the last line and the fixed actions clear.
-            if (scroll.spansMoreThanTwoScreens(footerHeight)) {
-                val gap = with(LocalDensity.current) { 16.dp.roundToPx() }
-                val atEnd by remember(scroll, gap) { derivedStateOf { scroll.atEnd(gap) } }
-                Box(Modifier.fillMaxWidth().padding(end = 16.dp, top = 12.dp, bottom = 4.dp).height(48.dp),
-                    contentAlignment = Alignment.CenterEnd) {
-                    ReturnToTopButton(atEnd && !zoomControls && !pinchActive, "Вернуться к началу письма",
-                        containerColor = Color(0xFFECF4FF), contentColor = accent) {
-                        readerScope.launch { scroll.returnToTop() }
-                    }
-                }
-            }
-            // Reserve the measured bar at the end of the document. Hiding it while
-            // pinching must not change native viewport constraints or move the anchor.
-            Spacer(Modifier.height(footerInset + 12.dp))
+            // Let the last line clear the arrow and actions. Keep this space stable
+            // as the arrow fades or the controls disappear during a pinch.
+            val arrowInset = if (scroll.spansMoreThanTwoScreens(footerHeight)) 64.dp else 0.dp
+            Spacer(Modifier.height(footerInset + arrowInset + 12.dp))
         }
         toolbar()
         if(showLoading)CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp)
@@ -1274,6 +1263,15 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
             drawRoundRect(Color.Gray.copy(alpha=0.65f),topLeft=Offset(start,0f),size=androidx.compose.ui.geometry.Size(bar,size.height),cornerRadius=androidx.compose.ui.geometry.CornerRadius(size.height/2))
         })
         if (!zoomControls) {
+            val showTop by remember(scroll, footerHeight) {
+                derivedStateOf { scroll.shouldShowReturnToTop(footerHeight) }
+            }
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = footerInset + 16.dp)) {
+                ReturnToTopButton(showTop && !pinchActive, "Вернуться к началу письма",
+                    containerColor = Color(0xFFECF4FF), contentColor = accent) {
+                    readerScope.launch { scroll.returnToTop() }
+                }
+            }
             val reportAnchor by rememberUpdatedState(LocalReaderNoticeAnchor.current)
             DisposableEffect(Unit) { onDispose { reportAnchor(null) } }
             ReaderActions(

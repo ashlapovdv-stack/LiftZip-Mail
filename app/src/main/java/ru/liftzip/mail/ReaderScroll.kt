@@ -38,11 +38,11 @@ class ReaderScroll(val outer: ScrollState) {
         return readingHeight > 0 && documentHeight > 2L * readingHeight
     }
 
-    fun atEnd(gap: Int): Boolean {
-        if (!outer.canScrollBackward || outer.maxValue - outer.value > gap) return false
-        // A signature or a quote can grow the native document while the outer
-        // column is still at its old end. The text fallback scrolls only in Compose.
-        return view == null || nativeScrollY.toLong() + viewportHeight + gap >= documentHeight
+    fun shouldShowReturnToTop(footerHeight: Int): Boolean {
+        if (!spansMoreThanTwoScreens(footerHeight)) return false
+        // The text scrolls inside WebView before the outer column starts to move.
+        val textOffset = if (view == null) 0 else nativeScrollY
+        return textOffset.toLong() + outer.value > viewportHeight - footerHeight
     }
     var view: MailHtmlWebView?=null
     var horizontal by mutableStateOf(HorizontalScrollMetrics())

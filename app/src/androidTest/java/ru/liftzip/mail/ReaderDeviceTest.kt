@@ -1032,41 +1032,54 @@ class ReaderDeviceTest {
         val actions = footer.fetchSemanticsNode().boundsInRoot
         up.assertDoesNotExist()
         val generation = rule.runOnIdle {
-            requireNotNull(view.scrollPage).invoke(view.height * 1.5f)
-            assertTrue(view.canScrollVertically(1))
+            requireNotNull(view.scrollPage).invoke(view.height * 0.5f)
             view.documentGeneration()
         }
         up.assertDoesNotExist()
+
+        fun returnToStart() {
+            up.performTouchInput { click() }
+            rule.waitUntil(5_000) { rule.onNodeWithContentDescription("Назад").isDisplayed() }
+            rule.waitForIdle()
+            up.assertDoesNotExist()
+            rule.onNodeWithText(message.subject).assertIsDisplayed()
+            assertEquals(initialHeader, header.fetchSemanticsNode().boundsInRoot)
+            assertEquals(actions, footer.fetchSemanticsNode().boundsInRoot)
+            rule.runOnIdle {
+                assertSame(view, webView())
+                assertEquals(generation, view.documentGeneration())
+                assertEquals(0, view.scrollY)
+                assertEquals(0, replies + forwards)
+            }
+        }
+
+        // The text still scrolls inside WebView, well before reaching the footer.
+        rule.runOnIdle {
+            requireNotNull(view.scrollPage).invoke(view.height.toFloat())
+            assertTrue(view.canScrollVertically(1))
+        }
+        up.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        val arrow = up.fetchSemanticsNode().boundsInRoot
+        assertTrue("The arrow overlaps the actions", arrow.bottom < actions.top)
+        assertTrue(arrow.center.x > actions.center.x)
+        saveDeviceScreenshot(rule, "mail-middle-$format")
+        returnToStart()
+
         rule.runOnIdle {
             requireNotNull(view.scrollPage).invoke(view.height * 100f)
             assertFalse(view.canScrollVertically(1))
         }
-        up.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
-        // Independent WebView movement (e.g. navigating a match inside the
-        // letter) must not leave the arrow visible on an earlier page.
+        assertEquals(arrow, up.fetchSemanticsNode().boundsInRoot)
+        // Moving back one page should keep the arrow pinned above the actions.
         rule.runOnIdle { assertTrue(view.scrollContent(-view.height) < 0) }
-        up.assertDoesNotExist()
+        assertEquals(arrow, up.fetchSemanticsNode().boundsInRoot)
         rule.runOnIdle { assertTrue(view.scrollContent(view.height) > 0) }
         up.assertIsDisplayed()
-        val arrow = up.fetchSemanticsNode().boundsInRoot
+        assertEquals(arrow, up.fetchSemanticsNode().boundsInRoot)
         val body = rule.onNodeWithTag("mail-native-window").fetchSemanticsNode().boundsInRoot
         assertTrue("The arrow covers the last line", arrow.top >= body.bottom)
-        assertTrue("The arrow overlaps the actions", arrow.bottom < actions.top)
-        assertTrue(arrow.center.x > actions.center.x)
         saveDeviceScreenshot(rule, "mail-end-$format")
-        up.performTouchInput { click() }
-        rule.waitUntil(5_000) { rule.onNodeWithContentDescription("Назад").isDisplayed() }
-        rule.waitForIdle()
-        up.assertDoesNotExist()
-        rule.onNodeWithText(message.subject).assertIsDisplayed()
-        assertEquals(initialHeader, header.fetchSemanticsNode().boundsInRoot)
-        assertEquals(actions, footer.fetchSemanticsNode().boundsInRoot)
-        rule.runOnIdle {
-            assertSame(view, webView())
-            assertEquals(generation, view.documentGeneration())
-            assertEquals(0, view.scrollY)
-            assertEquals(0, replies + forwards)
-        }
+        returnToStart()
     }
 
     @Test fun aHundredThousandCssPixelLetterFitsAndStillScrollsToTheReplyControls() {
