@@ -25,10 +25,12 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.animation.*
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
@@ -66,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -80,6 +83,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -910,8 +914,8 @@ private val Paper=Color(0xFFF8F9F6)
                 state.firstVisibleItemIndex.toLong()*row+state.firstVisibleItemScrollOffset>info.viewportSize.height
             }}
             // With pinned tabs, use the vacated pencil slot instead of covering the last star.
-            val topButtonInset = if (bottomVisible.value && !composeVisible) 64.dp + 16.dp else 148.dp
-            Box(Modifier.fillMaxSize().padding(end=16.dp,bottom=safeBottom+topButtonInset),contentAlignment=Alignment.BottomEnd) {
+            val topButtonInset = if (bottomVisible.value && !composeVisible) 64.dp else 132.dp
+            Box(Modifier.fillMaxSize().padding(bottom=safeBottom+topButtonInset),contentAlignment=Alignment.BottomEnd) {
                 ReturnToTopButton(showTop && !selectionMode, "Вернуться к началу списка") {
                     scope.launch {
                         showPanels()
@@ -1001,11 +1005,22 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
     contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
     onClick: () -> Unit
 ) {
-    AnimatedVisibility(visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
-        SmallFloatingActionButton(onClick = onClick, shape = CircleShape,
-            containerColor = containerColor, contentColor = contentColor,
-            modifier = Modifier.size(48.dp).semantics { contentDescription = label }) {
-            Icon(Icons.Outlined.ArrowUpward, null)
+    val fade = tween<Float>(180, easing = LinearEasing)
+    AnimatedVisibility(visible, enter = fadeIn(fade), exit = fadeOut(fade)) {
+        // Keep the entire shadow inside the fading layer. Its bounds are clipped
+        // while translucent, so the surrounding space belongs inside the fade.
+        Box(Modifier.padding(16.dp)) {
+            SmallFloatingActionButton(onClick = onClick, shape = CircleShape,
+                containerColor = containerColor, contentColor = contentColor,
+                elevation = FloatingActionButtonDefaults.elevation(
+                    defaultElevation = 0.dp, pressedElevation = 0.dp,
+                    focusedElevation = 0.dp, hoveredElevation = 0.dp),
+                modifier = Modifier.size(48.dp)
+                    .dropShadow(CircleShape, Shadow(radius = 7.dp, color = Color(0x33112849),
+                        offset = DpOffset(0.dp, 2.dp)))
+                    .semantics { contentDescription = label }) {
+                Icon(Icons.Outlined.ArrowUpward, null)
+            }
         }
     }
 }
@@ -1266,7 +1281,7 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
             val showTop by remember(scroll, footerHeight) {
                 derivedStateOf { scroll.shouldShowReturnToTop(footerHeight) }
             }
-            Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = footerInset + 16.dp)) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(bottom = footerInset)) {
                 ReturnToTopButton(showTop && !pinchActive, "Вернуться к началу письма",
                     containerColor = Color(0xFFECF4FF), contentColor = accent) {
                     readerScope.launch { scroll.returnToTop() }
