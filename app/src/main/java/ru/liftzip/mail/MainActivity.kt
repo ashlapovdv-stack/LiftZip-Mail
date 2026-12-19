@@ -69,6 +69,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -83,6 +84,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -634,8 +636,6 @@ private val Paper=Color(0xFFF8F9F6)
     val density=LocalDensity.current
     val safeTop=WindowInsets.safeDrawing.getTop(density)
     val safeBottom=with(density){WindowInsets.safeDrawing.getBottom(density).toDp()}
-    var fabTop by remember{mutableStateOf<Float?>(null)}
-    var navigationTop by remember{mutableStateOf<Float?>(null)}
     val anchorCallback by rememberUpdatedState(onNoticeAnchor)
     DisposableEffect(Unit){onDispose{anchorCallback(null)}}
     val viewedFolders=s.folders.filter{(accountId==null || it.accountId==accountId) && if(serverPath!=null)it.path==serverPath else when(folder){MailFolder.SENT->it.role==FolderRole.SENT;MailFolder.DRAFTS->it.role==FolderRole.DRAFTS;else->false}}
@@ -758,7 +758,13 @@ private val Paper=Color(0xFFF8F9F6)
         if(!scrollable)showPanels()
     }
     val forceControls by rememberUpdatedState(!s.autoHidePanels || scrollableContent==false)
-    LaunchedEffect(memory,selectionMode){snapshotFlow{if(bottomVisible.value)listOfNotNull(navigationTop,fabTop.takeIf{composeVisible && !selectionMode}).minOrNull()else null}.distinctUntilChanged().collect{anchorCallback(it)}}
+    val showTop by remember(memory){derivedStateOf {
+        val state=memory.list;val info=state.layoutInfo
+        val row=info.visibleItemsInfo.firstOrNull()?.size?:1
+        state.firstVisibleItemIndex.toLong()*row+state.firstVisibleItemScrollOffset>info.viewportSize.height
+    }}
+    // The last star must scroll clear of the upper button even with the tabs hidden.
+    val listEndInset = if (showTop) safeBottom + InboxTabsHeight + InboxButtonStep * 2 else safeBottom
     val scrollControls=remember(memory,chrome,focus,keyboard,density){InboxScrollConnection(chrome,controlsProgress,bottomVisible,
         forced={forceControls},canPull={!memory.list.canScrollBackward},refreshing={latestRefreshing},
         onHide={focus.clearFocus();keyboard?.hide()},onPull={pullGestureArmed=true},listState=memory.list,fallbackRowHeight=with(density){96.dp.toPx()},
@@ -836,7 +842,7 @@ private val Paper=Color(0xFFF8F9F6)
         if(exitRequested)AlertDialog(onDismissRequest=onExit,properties=DialogProperties(dismissOnClickOutside=false),
             title={Text("Выйти из Почты?")},text={Text("Нажмите «Выйти» или кнопку Android «Назад» ещё раз. Фоновая проверка почты продолжится по настройкам.")},
             confirmButton={TextButton(onClick=onExit){Text("Выйти")}},dismissButton={TextButton(onClick={exitRequested=false}){Text("Остаться")}})
-        InboxViewport(fraction=chromeFraction,bottomVisible=bottomVisible,onHeaderMeasured=chrome::measureHeader,onPanelsMeasured={panelMetrics.value=it},endInset=safeBottom,nearEnd=nearEndValue,
+        InboxViewport(fraction=chromeFraction,bottomVisible=bottomVisible,onHeaderMeasured=chrome::measureHeader,onPanelsMeasured={panelMetrics.value=it},endInset=listEndInset,nearEnd=nearEndValue,
             modifier=Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),header={
             Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).testTag("inbox-header")) {
                 val heading=viewedFolders.firstOrNull()?.takeIf{serverPath!=null}?.title?:folder.label
@@ -878,24 +884,12 @@ private val Paper=Color(0xFFF8F9F6)
             }
         },bottom={
             Column(Modifier.fillMaxWidth().testTag("inbox-bottom")) {
-                // Preserve the slot when the pencil hides so the last mail never jumps.
-                Box(Modifier.fillMaxWidth().padding(end=16.dp,bottom=16.dp).height(56.dp),contentAlignment=Alignment.CenterEnd) {
-                    if(!selectionMode) androidx.compose.animation.AnimatedVisibility(
-                        visible=composeVisible, enter=fadeIn(tween(150)), exit=fadeOut(tween(100))
-                    ) {
-                        FloatingActionButton(onClick=onCompose,shape=CircleShape,
-                            containerColor=if(style==MailStyle.STANDARD)MaterialTheme.colorScheme.primaryContainer else style.accent,
-                            contentColor=if(style==MailStyle.STANDARD)MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
-                            modifier=Modifier.size(48.dp).semantics{contentDescription="Написать письмо"}
-                                .onGloballyPositioned{fabTop=it.boundsInRoot().top}) {
-                            Icon(Icons.Outlined.Edit,null,Modifier.size(22.dp))
-                        }
-                    }
-                }
+                // Keep the existing short-list measurement independent of the pencil fade.
+                Spacer(Modifier.height(72.dp))
                 Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
                 Box(if(style==MailStyle.STANDARD)Modifier else Modifier.padding(horizontal=8.dp)) {
                     NavigationBar(windowInsets=WindowInsets(0,0,0,0),containerColor=MaterialTheme.colorScheme.surfaceContainer,
-                        modifier=Modifier.height(64.dp).then(if(style==MailStyle.STANDARD)Modifier else Modifier.clip(RoundedCornerShape(26.dp))).onGloballyPositioned{navigationTop=it.boundsInRoot().top}) {
+                        modifier=Modifier.height(InboxTabsHeight).then(if(style==MailStyle.STANDARD)Modifier else Modifier.clip(RoundedCornerShape(26.dp)))) {
                         MailFolder.entries.forEach{f->NavigationBarItem(colors=if(style==MailStyle.STANDARD)NavigationBarItemDefaults.colors()else NavigationBarItemDefaults.colors(
                             selectedIconColor=navigationAccent,selectedTextColor=navigationAccent,indicatorColor=navigationAccent.copy(alpha=0.08f)),selected=serverPath==null && f==folder,onClick={onFolder(f)},modifier=Modifier.semantics{contentDescription=f.label},icon={Icon(folderIcon(f),null,Modifier.size(22.dp))},label={Text(f.navigationLabel,fontSize=10.sp,maxLines=1,softWrap=false,overflow=TextOverflow.Ellipsis)},alwaysShowLabel=true)}
                     }
@@ -908,19 +902,27 @@ private val Paper=Color(0xFFF8F9F6)
                 SelectionToolbar(style,selected.size,!s.busy,selectionActions,onClear={checked=arrayListOf()},onDelete={deleting=selected.toSet()})
             }
 
-            val showTop by remember(memory){derivedStateOf {
-                val state=memory.list;val info=state.layoutInfo
-                val row=info.visibleItemsInfo.firstOrNull()?.size?:1
-                state.firstVisibleItemIndex.toLong()*row+state.firstVisibleItemScrollOffset>info.viewportSize.height
-            }}
-            // With pinned tabs, use the vacated pencil slot instead of covering the last star.
-            val topButtonInset = if (bottomVisible.value && !composeVisible) 64.dp else 132.dp
-            Box(Modifier.fillMaxSize().padding(bottom=safeBottom+topButtonInset),contentAlignment=Alignment.BottomEnd) {
-                ReturnToTopButton(showTop && !selectionMode, "Вернуться к началу списка") {
-                    scope.launch {
-                        showPanels()
-                        if(memory.list.firstVisibleItemIndex>8)memory.list.scrollToItem(8)
-                        memory.list.animateScrollToItem(0)
+            // The two button positions and the notice anchor survive panel and selection changes.
+            Box(Modifier.fillMaxSize().padding(bottom = safeBottom + InboxTabsHeight),
+                contentAlignment = Alignment.BottomEnd) {
+                Box(Modifier.width(FloatingButtonSize + FloatingButtonMargin * 2)
+                    .height(InboxButtonStep * 2 + FloatingButtonMargin)
+                    .onGloballyPositioned { anchorCallback(it.boundsInRoot().top) }) {
+                    Box(Modifier.align(Alignment.TopEnd)) {
+                        MailFloatingButton(showTop && !selectionMode, "Вернуться к началу списка", Icons.Outlined.ArrowUpward) {
+                            scope.launch {
+                                showPanels()
+                                if (memory.list.firstVisibleItemIndex > 8) memory.list.scrollToItem(8)
+                                memory.list.animateScrollToItem(0)
+                            }
+                        }
+                    }
+                    Box(Modifier.align(Alignment.BottomEnd)) {
+                        MailFloatingButton(bottomVisible.value && composeVisible && !selectionMode, "Написать письмо",
+                            Icons.Outlined.Edit, iconSize = 22.dp,
+                            containerColor = if (style == MailStyle.STANDARD) MaterialTheme.colorScheme.primaryContainer else style.accent,
+                            contentColor = if (style == MailStyle.STANDARD) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
+                            onClick = onCompose)
                     }
                 }
             }
@@ -999,8 +1001,13 @@ private fun folderIcon(folder: MailFolder)=when(folder){MailFolder.INBOX->Icons.
 }
 internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMillis()-time<24*3600000L)"HH:mm" else "d MMM",Locale("ru")).format(Date(time))
 
-@Composable private fun ReturnToTopButton(
-    visible: Boolean, label: String,
+private val InboxTabsHeight = 64.dp
+private val FloatingButtonSize = 48.dp
+private val FloatingButtonMargin = 16.dp
+private val InboxButtonStep = FloatingButtonSize + FloatingButtonMargin
+
+@Composable private fun MailFloatingButton(
+    visible: Boolean, label: String, icon: ImageVector, iconSize: Dp = 24.dp,
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
     onClick: () -> Unit
@@ -1009,17 +1016,17 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
     AnimatedVisibility(visible, enter = fadeIn(fade), exit = fadeOut(fade)) {
         // Keep the entire shadow inside the fading layer. Its bounds are clipped
         // while translucent, so the surrounding space belongs inside the fade.
-        Box(Modifier.padding(16.dp)) {
+        Box(Modifier.padding(FloatingButtonMargin)) {
             SmallFloatingActionButton(onClick = onClick, shape = CircleShape,
                 containerColor = containerColor, contentColor = contentColor,
                 elevation = FloatingActionButtonDefaults.elevation(
                     defaultElevation = 0.dp, pressedElevation = 0.dp,
                     focusedElevation = 0.dp, hoveredElevation = 0.dp),
-                modifier = Modifier.size(48.dp)
+                modifier = Modifier.size(FloatingButtonSize)
                     .dropShadow(CircleShape, Shadow(radius = 7.dp, color = Color(0x33112849),
                         offset = DpOffset(0.dp, 2.dp)))
                     .semantics { contentDescription = label }) {
-                Icon(Icons.Outlined.ArrowUpward, null)
+                Icon(icon, null, Modifier.size(iconSize))
             }
         }
     }
@@ -1282,7 +1289,7 @@ internal fun displayDate(time: Long)=SimpleDateFormat(if(System.currentTimeMilli
                 derivedStateOf { scroll.shouldShowReturnToTop(footerHeight) }
             }
             Box(Modifier.align(Alignment.BottomEnd).padding(bottom = footerInset)) {
-                ReturnToTopButton(showTop && !pinchActive, "Вернуться к началу письма",
+                MailFloatingButton(showTop && !pinchActive, "Вернуться к началу письма", Icons.Outlined.ArrowUpward,
                     containerColor = Color(0xFFECF4FF), contentColor = accent) {
                     readerScope.launch { scroll.returnToTop() }
                 }

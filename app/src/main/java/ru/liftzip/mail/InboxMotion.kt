@@ -114,8 +114,8 @@ class InboxScrollConnection(private val controller: InboxChromeController,privat
             // every visible card for each pixel of panel animation.
             val atEnd=nearEnd()
             val headerPixels=InboxInteractionRules.headerOffset(headerHeight.intValue,if(atEnd)fraction()else 1f)
-            val bottomPadding=if(!atEnd || bottomVisible.value)with(density){bottomHeight.intValue.toDp()}else endInset
-            return with(density){headerPixels.toDp()}+bottomPadding+12.dp
+            val panelPadding=if(!atEnd || bottomVisible.value)with(density){bottomHeight.intValue.toDp()}else 0.dp
+            return with(density){headerPixels.toDp()}+maxOf(panelPadding,endInset)+12.dp
         }
     }}
     Layout(modifier=modifier.clipToBounds(),content={

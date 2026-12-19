@@ -2,6 +2,8 @@ package ru.liftzip.mail
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -191,6 +193,34 @@ class MailScreensDeviceTest {
         rule.onNodeWithText("Доставка не подтверждена").assertIsDisplayed();screenshot("queue")
         rule.onNodeWithText("Проверил, повторить").performClick();rule.runOnIdle{assertEquals(0,retries)}
         rule.onNodeWithText("Отправить ещё раз").performClick();rule.runOnIdle{assertEquals(1,retries)}
+    }
+}
+
+// Sample the area *outside* the button too. A screenshot of the node alone
+// misses the shadow popping in when the fade reaches full opacity.
+internal fun captureButtonFade(rule: androidx.compose.ui.test.junit4.ComposeTestRule,
+    label: String, name: String, trigger: () -> Unit) {
+    val clock = rule.mainClock
+    clock.autoAdvance = false
+    try {
+        trigger()
+        clock.advanceTimeBy(48)
+        val bounds = rule.onNodeWithContentDescription(label)
+            .fetchSemanticsNode().boundsInRoot
+        val margin = (bounds.width / 4).toInt()
+        val src = Rect(bounds.left.toInt() - margin, bounds.top.toInt() - margin,
+            bounds.right.toInt() + margin, bounds.bottom.toInt() + margin)
+        val frames = 7
+        val strip = Bitmap.createBitmap(src.width() * frames, src.height(), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(strip)
+        repeat(frames) { i ->
+            if (i > 0) clock.advanceTimeBy(32)
+            val screen = rule.onRoot().captureToImage().asAndroidBitmap()
+            canvas.drawBitmap(screen, src, Rect(i * src.width(), 0, (i + 1) * src.width(), src.height()), null)
+        }
+        saveDeviceBitmap(strip, name)
+    } finally {
+        clock.autoAdvance = true
     }
 }
 
