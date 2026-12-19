@@ -167,9 +167,14 @@ class MailLayoutDeviceTest {
         list.performScrollToIndex(messages.lastIndex)
         rule.waitForIdle()
         pencil.assertDoesNotExist()
-        rule.onNode(hasContentDescription("В избранное") and hasAnyAncestor(hasTestTag("mail-row:row-24")),
-            useUnmergedTree=true).assertIsDisplayed().performTouchInput { click() }
+        val lastStar = rule.onNode(hasContentDescription("В избранное") and hasAnyAncestor(hasTestTag("mail-row:row-24")),
+            useUnmergedTree=true).assertIsDisplayed()
+        val star = lastStar.fetchSemanticsNode().boundsInRoot
+        val arrow = rule.onNodeWithContentDescription("Вернуться к началу списка").fetchSemanticsNode().boundsInRoot
+        saveDeviceScreenshot(rule, "mail-inbox-end")
+        lastStar.performTouchInput { click() }
         rule.runOnIdle { assertEquals("row-24",starred) }
+        assertTrue("Last star $star overlaps the return button $arrow", star.bottom < arrow.top)
         drag(height * 0.65f)
         pencil.assertIsDisplayed().performClick()
         rule.runOnIdle { assertEquals(1,composed) }
