@@ -5,6 +5,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
@@ -41,6 +45,102 @@ class MessageFlowDeviceTest {
         rule.onNodeWithContentDescription("Вернуться к началу списка").performClick()
         rule.waitUntil(15000){rule.onAllNodesWithTag("mail-row:new-2").fetchSemanticsNodes().isNotEmpty()}
         rule.onNodeWithTag("mail-row:new-2").assertIsDisplayed()
+    }
+
+    @Test fun inboxActionsStayInPlaceAfterDeletingAndReversingDirection() {
+        val memory = InboxMemory()
+        var autoHide by mutableStateOf(false)
+        var messages by mutableStateOf((0..59).map { i ->
+            mail.copy(id = "pos-$i", uid = i + 1L, subject = "Документы по заявке № $i", date = 2_000_000L - i)
+        })
+        val notice = "К удалению: 1"
+        var deleted by mutableStateOf(false)
+        rule.setContent {
+            MailTheme(MailStyle.FOREST) {
+                val host = remember { SnackbarHostState() }
+                var height by remember { mutableIntStateOf(0) }
+                var anchor by remember { mutableStateOf<NoticeAnchor?>(null) }
+                val density = LocalDensity.current
+                val safe = WindowInsets.safeDrawing.getBottom(density)
+                val gap = with(density) {
+                    InboxInteractionRules.noticeBottom(height, "inbox", anchor, safe, 12.dp.roundToPx()).toDp()
+                }
+                // Keep the real service card on screen throughout the gestures.
+                LaunchedEffect(deleted) {
+                    if (deleted) host.showSnackbar(notice, duration = SnackbarDuration.Indefinite)
+                }
+                Scaffold(Modifier.onSizeChanged { height = it.height }, contentWindowInsets = WindowInsets(0,0,0,0),
+                    snackbarHost = {
+                        SnackbarHost(host, Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,bottom=gap)) {
+                            ServiceSnackbar(it)
+                        }
+                    }) { padding ->
+                    Box(Modifier.fillMaxSize().padding(padding)) {
+                        InboxScreen(UiState(loaded=true,style=MailStyle.FOREST,autoHidePanels=autoHide,
+                            accounts=listOf(account),messages=messages),"a",MailFolder.INBOX,null,memory,
+                            onAccount={},onEnable={_,_->},onFolder={},onServerFolder={},onQueue={},onAdd={},onExit={},
+                            onNoticeAnchor={ y -> anchor = y?.let { NoticeAnchor("inbox", it) } },
+                            onSettings={},onDelivery={},onRefresh={},onCompose={},onStar={},onMarkRead={_,_,_->},
+                            onDelete={ ids,done ->
+                                messages = messages.filterNot { it.id in ids }
+                                done(ids)
+                                deleted = true
+                            },onSearch={},onOpen={})
+                    }
+                }
+            }
+        }
+        val list = rule.onNodeWithTag("inbox-list")
+        val arrow = rule.onNodeWithContentDescription("Вернуться к началу списка")
+        val pencil = rule.onNodeWithContentDescription("Написать письмо")
+        val card = rule.onNodeWithText(notice)
+        rule.waitUntil(15_000) { rule.onNodeWithTag("mail-row:pos-0").isDisplayed() }
+        list.performScrollToIndex(20)
+        val row = rule.onNodeWithTag("mail-row:pos-21")
+        val h = row.fetchSemanticsNode().boundsInRoot.height
+        val upper = arrow.fetchSemanticsNode().boundsInRoot
+        val lower = pencil.fetchSemanticsNode().boundsInRoot
+        assertTrue(upper.bottom < lower.top)
+        row.performTouchInput { longClick() }
+        arrow.assertDoesNotExist()
+        pencil.assertDoesNotExist()
+        rule.onNodeWithContentDescription("Удалить выбранные письма").performClick()
+        rule.onNodeWithText("Удалить").performClick()
+        rule.waitUntil(10_000) { card.isDisplayed() }
+        row.assertDoesNotExist()
+        val initialCard = card.fetchSemanticsNode().boundsInRoot
+        saveDeviceScreenshot(rule, "mail-inbox-both")
+        fun drag(dy: Float) {
+            list.performTouchInput { down(center); moveBy(Offset(0f,dy)); advanceEventTime(500); up() }
+            rule.waitForIdle()
+        }
+        drag(-h * 0.65f)
+        pencil.assertDoesNotExist()
+        val onlyArrow = arrow.fetchSemanticsNode().boundsInRoot
+        val onlyArrowCard = card.fetchSemanticsNode().boundsInRoot
+        saveDeviceScreenshot(rule, "mail-inbox-arrow")
+        captureButtonFade(rule, "Написать письмо", "mail-pencil") {
+            list.performTouchInput { down(center); moveBy(Offset(0f, h * 0.65f)) }
+        }
+        list.performTouchInput { advanceEventTime(500); up() }
+        assertEquals("Arrow moved into the pencil slot", upper, onlyArrow)
+        assertEquals("Service card followed the pencil", initialCard, onlyArrowCard)
+        assertTrue("Service card covers the arrow", initialCard.bottom < upper.top)
+        assertEquals(upper, arrow.fetchSemanticsNode().boundsInRoot)
+        assertEquals(lower, pencil.fetchSemanticsNode().boundsInRoot)
+        assertEquals(initialCard, card.fetchSemanticsNode().boundsInRoot)
+        rule.runOnIdle { autoHide = true }
+        repeat(3) { drag(-h * 1.6f) }
+        rule.onNodeWithTag("inbox-bottom").assertIsNotDisplayed()
+        pencil.assertDoesNotExist()
+        assertEquals(upper, arrow.fetchSemanticsNode().boundsInRoot)
+        assertEquals(initialCard, card.fetchSemanticsNode().boundsInRoot)
+        saveDeviceScreenshot(rule, "mail-inbox-hidden")
+        arrow.performTouchInput { click() }
+        rule.onNodeWithTag("mail-row:pos-0").assertIsDisplayed()
+        arrow.assertDoesNotExist()
+        assertEquals(lower, pencil.fetchSemanticsNode().boundsInRoot)
+        assertEquals(initialCard, card.fetchSemanticsNode().boundsInRoot)
     }
 
     @Test fun startupRecordingCapturesFramesAndStopsWithAReport() {
