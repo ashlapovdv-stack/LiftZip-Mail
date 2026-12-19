@@ -1,5 +1,8 @@
 package ru.liftzip.mail
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -1024,6 +1027,36 @@ class ReaderDeviceTest {
         return rule.onNodeWithTag("reader-message-header").fetchSemanticsNode().boundsInRoot
     }
 
+    // Sample the area *outside* the button too. A screenshot of the node alone
+    // misses the shadow popping in when the fade reaches full opacity.
+    private fun captureArrowFade(view: MailHtmlWebView, format: String) {
+        val clock = rule.mainClock
+        clock.autoAdvance = false
+        try {
+            rule.runOnIdle {
+                requireNotNull(view.scrollPage).invoke(view.height.toFloat())
+                assertTrue(view.canScrollVertically(1))
+            }
+            clock.advanceTimeBy(48)
+            val bounds = rule.onNodeWithContentDescription("Вернуться к началу письма")
+                .fetchSemanticsNode().boundsInRoot
+            val margin = (bounds.width / 4).toInt()
+            val src = Rect(bounds.left.toInt() - margin, bounds.top.toInt() - margin,
+                bounds.right.toInt() + margin, bounds.bottom.toInt() + margin)
+            val frames = 7
+            val strip = Bitmap.createBitmap(src.width() * frames, src.height(), Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(strip)
+            repeat(frames) { i ->
+                if (i > 0) clock.advanceTimeBy(32)
+                val screen = rule.onRoot().captureToImage().asAndroidBitmap()
+                canvas.drawBitmap(screen, src, Rect(i * src.width(), 0, (i + 1) * src.width(), src.height()), null)
+            }
+            saveDeviceBitmap(strip, "mail-arrow-$format")
+        } finally {
+            clock.autoAdvance = true
+        }
+    }
+
     private fun checkReturnToTop(view: MailHtmlWebView, format: String,
         initialHeader: androidx.compose.ui.geometry.Rect = headerAtOpen(view)) {
         val up = rule.onNodeWithContentDescription("Вернуться к началу письма")
@@ -1054,10 +1087,7 @@ class ReaderDeviceTest {
         }
 
         // The text still scrolls inside WebView, well before reaching the footer.
-        rule.runOnIdle {
-            requireNotNull(view.scrollPage).invoke(view.height.toFloat())
-            assertTrue(view.canScrollVertically(1))
-        }
+        captureArrowFade(view, format)
         up.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
         val arrow = up.fetchSemanticsNode().boundsInRoot
         assertTrue("The arrow overlaps the actions", arrow.bottom < actions.top)
