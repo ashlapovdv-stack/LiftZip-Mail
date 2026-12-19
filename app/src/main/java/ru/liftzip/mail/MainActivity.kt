@@ -758,13 +758,9 @@ private val Paper=Color(0xFFF8F9F6)
         if(!scrollable)showPanels()
     }
     val forceControls by rememberUpdatedState(!s.autoHidePanels || scrollableContent==false)
-    val showTop by remember(memory){derivedStateOf {
-        val state=memory.list;val info=state.layoutInfo
-        val row=info.visibleItemsInfo.firstOrNull()?.size?:1
-        state.firstVisibleItemIndex.toLong()*row+state.firstVisibleItemScrollOffset>info.viewportSize.height
-    }}
-    // The last star must scroll clear of the upper button even with the tabs hidden.
-    val listEndInset = if (showTop) safeBottom + InboxTabsHeight + InboxButtonStep * 2 else safeBottom
+    // A direct jump to the last row is measured before the arrow becomes visible.
+    // Reserve its clearance up front, independently of scroll position and direction.
+    val listEndInset = if (scrollableContent == false) safeBottom else safeBottom + InboxTabsHeight + InboxButtonStep * 2
     val scrollControls=remember(memory,chrome,focus,keyboard,density){InboxScrollConnection(chrome,controlsProgress,bottomVisible,
         forced={forceControls},canPull={!memory.list.canScrollBackward},refreshing={latestRefreshing},
         onHide={focus.clearFocus();keyboard?.hide()},onPull={pullGestureArmed=true},listState=memory.list,fallbackRowHeight=with(density){96.dp.toPx()},
@@ -902,6 +898,11 @@ private val Paper=Color(0xFFF8F9F6)
                 SelectionToolbar(style,selected.size,!s.busy,selectionActions,onClear={checked=arrayListOf()},onDelete={deleting=selected.toSet()})
             }
 
+            val showTop by remember(memory){derivedStateOf {
+                val state=memory.list;val info=state.layoutInfo
+                val row=info.visibleItemsInfo.firstOrNull()?.size?:1
+                state.firstVisibleItemIndex.toLong()*row+state.firstVisibleItemScrollOffset>info.viewportSize.height
+            }}
             // The two button positions and the notice anchor survive panel and selection changes.
             Box(Modifier.fillMaxSize().padding(bottom = safeBottom + InboxTabsHeight),
                 contentAlignment = Alignment.BottomEnd) {

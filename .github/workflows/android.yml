@@ -17,7 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-  LIFTZIP_BASELINE_RUN: '50459804625'
+  LIFTZIP_BASELINE_RUN: '50463652392'
 
 jobs:
   build:
@@ -155,9 +155,9 @@ jobs:
             adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderLinkDeviceTest,ru.liftzip.mail.ReaderCopyNoticeDeviceTest' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > reader-links-before.txt
             adb shell am instrument -w -e class 'ru.liftzip.mail.InboxSelectionDeviceTest#frostSelectionKeepsInboxActionsInOneRow' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > selection-before.txt
             adb shell settings put global animator_duration_scale 1
-            adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderDeviceTest#returnToTopFromLongHtml,ru.liftzip.mail.MessageFlowDeviceTest#inboxActionsStayInPlaceAfterDeletingAndReversingDirection' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mail-end-before.txt
+            adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderDeviceTest#returnToTopFromLongHtml,ru.liftzip.mail.MessageFlowDeviceTest#inboxActionsStayInPlaceAfterDeletingAndReversingDirection,ru.liftzip.mail.MailLayoutDeviceTest#pencilFollowsTheDragWithoutMovingPinnedNavigationOrCoveringTheLastStar' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mail-end-before.txt
             adb exec-out cat /data/local/tmp/liftzip-ui-checks/mail-arrow-html.png > mail-arrow-before.png
-            for image in mail-inbox-both mail-inbox-arrow mail-pencil; do if adb shell test -s /data/local/tmp/liftzip-ui-checks/$image.png; then adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > $image-before.png; adb shell rm -f /data/local/tmp/liftzip-ui-checks/$image.png; fi; done
+            for image in mail-inbox-both mail-inbox-arrow mail-pencil mail-inbox-end; do if adb shell test -s /data/local/tmp/liftzip-ui-checks/$image.png; then adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > $image-before.png; adb shell rm -f /data/local/tmp/liftzip-ui-checks/$image.png; fi; done
             adb shell rm -f /data/local/tmp/liftzip-ui-checks/mail-arrow-html.png
             adb shell am force-stop ru.liftzip.mail
             adb install -r app/build/outputs/apk/debug/app-debug.apk
@@ -180,7 +180,7 @@ jobs:
             grep -Fx 'OK (5 tests)' reply-check.txt
             adb shell am instrument -w -e class 'ru.liftzip.mail.MailLayoutDeviceTest,ru.liftzip.mail.InboxRowAppearanceDeviceTest,ru.liftzip.mail.MessageFlowDeviceTest#readerUsesWhiteBackgroundAndDirectActionsStayFixed,ru.liftzip.mail.AppearanceDeviceTest#appearanceChoicePersistsAndLeavesOtherSettingsUnchanged,ru.liftzip.mail.ReaderDeviceTest#zoomingHtmlHidesAllChromeWithoutReplacingTheWebView' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mail-layout-check.txt
             cat mail-layout-check.txt
-            for image in mail-layout-settings mail-list-date mail-list-labels mail-list-forest mail-list-scrolled mail-reader-date mail-reader-labels; do adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > $image.png; done
+            for image in mail-inbox-end mail-layout-settings mail-list-date mail-list-labels mail-list-forest mail-list-scrolled mail-reader-date mail-reader-labels; do adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > $image.png; done
             grep -Fx 'OK (8 tests)' mail-layout-check.txt
             adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderLinkDeviceTest,ru.liftzip.mail.ReaderCopyNoticeDeviceTest' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > reader-links-check.txt
             cat reader-links-check.txt
@@ -300,9 +300,9 @@ jobs:
             adb shell am start -W -a android.settings.SETTINGS
             adb shell am force-stop --user 0 com.google.android.apps.nexuslauncher
             bash ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=ru.liftzip.mail.HtmlMailDeviceTest#aWideSpreadsheetTableKeepsWordsIntactAtReadingWidth,ru.liftzip.mail.HtmlMailDeviceTest#spreadsheetWithNonbreakingBlankCellsKeepsWordsIntactAtReadingWidth,ru.liftzip.mail.ReaderDeviceTest#reopeningUsesWarmGeometryAndStartsWithCollapsedHistory -Pandroid.testInstrumentationRunnerArguments.timeout_msec=120000
-            bash ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=ru.liftzip.mail.ReaderZoomDeviceTest,ru.liftzip.mail.ReaderDeviceTest#plainHistoryAndButtonShareNativeScaleWithoutReloadingDuringZoom,ru.liftzip.mail.ReaderDeviceTest#pinchOnHistoryDoesNotOpenIt,ru.liftzip.mail.ReaderDeviceTest#plainAndHtmlReadersUseTheSameNeutralHistoryCapsule,ru.liftzip.mail.ReaderDeviceTest#htmlHistoryControlRemainsVisibleWhenZoomHidesReaderChrome,ru.liftzip.mail.ReaderDeviceTest#currentBlockquoteSurvivesAndConfirmedHistoryExpandsWithoutDuplication,ru.liftzip.mail.ReaderDeviceTest#returnToTopFromLongHtml,ru.liftzip.mail.ReaderDeviceTest#returnToTopKeepsPlainHistoryExpanded,ru.liftzip.mail.MessageFlowDeviceTest#arrivalsRespectPositionAndReturnToTop,ru.liftzip.mail.MessageFlowDeviceTest#inboxActionsStayInPlaceAfterDeletingAndReversingDirection -Pandroid.testInstrumentationRunnerArguments.timeout_msec=120000
+            bash ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=ru.liftzip.mail.ReaderZoomDeviceTest,ru.liftzip.mail.ReaderDeviceTest#plainHistoryAndButtonShareNativeScaleWithoutReloadingDuringZoom,ru.liftzip.mail.ReaderDeviceTest#pinchOnHistoryDoesNotOpenIt,ru.liftzip.mail.ReaderDeviceTest#plainAndHtmlReadersUseTheSameNeutralHistoryCapsule,ru.liftzip.mail.ReaderDeviceTest#htmlHistoryControlRemainsVisibleWhenZoomHidesReaderChrome,ru.liftzip.mail.ReaderDeviceTest#currentBlockquoteSurvivesAndConfirmedHistoryExpandsWithoutDuplication,ru.liftzip.mail.ReaderDeviceTest#returnToTopFromLongHtml,ru.liftzip.mail.ReaderDeviceTest#returnToTopKeepsPlainHistoryExpanded,ru.liftzip.mail.MessageFlowDeviceTest#arrivalsRespectPositionAndReturnToTop,ru.liftzip.mail.MessageFlowDeviceTest#inboxActionsStayInPlaceAfterDeletingAndReversingDirection,ru.liftzip.mail.MailLayoutDeviceTest#pencilFollowsTheDragWithoutMovingPinnedNavigationOrCoveringTheLastStar -Pandroid.testInstrumentationRunnerArguments.timeout_msec=120000
             mkdir -p ui-checks
-            for image in reader-initial reader-zoom-hidden reader-reset reader-partial-no-overlap reader-fitted-base html-spreadsheet-fit html-spreadsheet-nbsp-fit mail-inbox-both mail-inbox-arrow mail-inbox-hidden mail-pencil mail-arrow-html mail-arrow-plain mail-middle-html mail-middle-plain mail-end-html mail-end-plain; do adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > ui-checks/$image.png; done
+            for image in reader-initial reader-zoom-hidden reader-reset reader-partial-no-overlap reader-fitted-base html-spreadsheet-fit html-spreadsheet-nbsp-fit mail-inbox-end mail-inbox-both mail-inbox-arrow mail-inbox-hidden mail-pencil mail-arrow-html mail-arrow-plain mail-middle-html mail-middle-plain mail-end-html mail-end-plain; do adb exec-out cat /data/local/tmp/liftzip-ui-checks/$image.png > ui-checks/$image.png; done
       - name: Review reader screenshots
         run: |
           python - <<'PY'
