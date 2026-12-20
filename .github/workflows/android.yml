@@ -17,7 +17,7 @@ concurrency:
 
 env:
   LIFTZIP_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-  LIFTZIP_BASELINE_RUN: '50463652392'
+  LIFTZIP_BASELINE_RUN: '50464976899'
 
 jobs:
   build:
@@ -152,6 +152,8 @@ jobs:
             adb shell run-as ru.liftzip.mail mkdir -p files
             adb shell run-as ru.liftzip.mail touch files/upgrade-probe
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -e class 'ru.liftzip.mail.PdfPreviewDeviceTest#scrollAcrossPagesByTouch' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > pdf-before.txt
+            cat pdf-before.txt
             adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderLinkDeviceTest,ru.liftzip.mail.ReaderCopyNoticeDeviceTest' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > reader-links-before.txt
             adb shell am instrument -w -e class 'ru.liftzip.mail.InboxSelectionDeviceTest#frostSelectionKeepsInboxActionsInOneRow' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > selection-before.txt
             adb shell settings put global animator_duration_scale 1
@@ -165,6 +167,11 @@ jobs:
             adb shell dumpsys package ru.liftzip.mail | sed 's/^[[:space:]]*//' | grep -Fx "versionName=$(python3 -c 'import json; print(json.load(open("app/build/outputs/apk/debug/output-metadata.json"))["elements"][0]["versionName"])')" >> upgrade-check.txt
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am force-stop ru.liftzip.mail
+            adb shell am instrument -w -e class ru.liftzip.mail.PdfPreviewDeviceTest ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > pdf-check.txt
+            cat pdf-check.txt
+            grep -Fx 'OK (4 tests)' pdf-check.txt
+            adb exec-out cat /data/local/tmp/liftzip-ui-checks/pdf-continuous.png > pdf-continuous.png
+            test -s pdf-continuous.png
             adb shell am instrument -w -e class 'ru.liftzip.mail.ReaderDeviceTest#returnToTopFromLongHtml,ru.liftzip.mail.ReaderDeviceTest#returnToTopKeepsPlainHistoryExpanded,ru.liftzip.mail.MessageFlowDeviceTest#inboxActionsStayInPlaceAfterDeletingAndReversingDirection' ru.liftzip.mail.test/androidx.test.runner.AndroidJUnitRunner > mail-end-check.txt
             adb shell settings put global animator_duration_scale 0
             cat mail-end-check.txt
@@ -232,6 +239,9 @@ jobs:
           name: device-test-reports
           path: |
             upgrade-check.txt
+            pdf-before.txt
+            pdf-check.txt
+            pdf-continuous.png
             mail-end-before.txt
             mail-end-check.txt
             deep-check.txt
