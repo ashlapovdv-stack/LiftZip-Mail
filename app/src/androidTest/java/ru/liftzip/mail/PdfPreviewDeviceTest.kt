@@ -26,9 +26,9 @@ class PdfPreviewDeviceTest {
 
     @After fun cleanup() { file.delete() }
 
-    private fun open(pages: Int = 4) {
-        if (pages == 0) file.writeText("invalid PDF")
-        else PdfDocument().use { pdf ->
+    private fun writePdf(pages: Int) {
+        val pdf = PdfDocument()
+        try {
             val ink = Paint(Paint.ANTI_ALIAS_FLAG)
             for (number in 1..pages) {
                 val height = if (number == 3) 300 else 672
@@ -56,7 +56,13 @@ class PdfPreviewDeviceTest {
                 pdf.finishPage(page)
             }
             file.outputStream().use { pdf.writeTo(it) }
+        } finally {
+            pdf.close()
         }
+    }
+
+    private fun open(pages: Int = 4) {
+        if (pages == 0) file.writeText("invalid PDF") else writePdf(pages)
         val attachment = OpenedAttachment(Uri.fromFile(file).toString(), "Спецификация.pdf", "application/pdf")
         rule.setContent {
             MailTheme { AttachmentPreviewScreen(attachment, onBack = { back = true }, onExternal = { external = true }) }
